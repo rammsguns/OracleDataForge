@@ -114,6 +114,7 @@ export interface Tab {
   kind: TabKind;
   title: string;
   payload?: string; // e.g. table name for data/object tabs
+  connectionId?: string; // Selected connection for a worksheet.
   dirty?: boolean;
 }
 

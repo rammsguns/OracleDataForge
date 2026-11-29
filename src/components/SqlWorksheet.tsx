@@ -34,6 +34,13 @@ export default function SqlWorksheet() {
   const [reconnecting, setReconnecting] = useState(false);
   const reconnectingRef = useRef(false);
   const activeConnection = s.connections.find((c) => c.id === s.activeConnId);
+  const recentIds = s.recentConnectionIds ?? [];
+  const connectionRank = (id: string) => {
+    if (id === s.activeConnId) return -1;
+    const index = recentIds.indexOf(id);
+    return index < 0 ? recentIds.length : index;
+  };
+  const worksheetConnections = [...s.connections].sort((a, b) => connectionRank(a.id) - connectionRank(b.id));
   const worksheetBusy = s.running || s.transactionBusy || reconnecting;
   const runSql = () => {
     if (!reconnectingRef.current) s.runSql();
@@ -65,7 +72,9 @@ export default function SqlWorksheet() {
   useEffect(() => {
     if (connectionInitialized.current || s.running || s.transactionBusy) return;
     const active = s.connections.find((c) => c.id === s.activeConnId);
-    const connected = active?.status === "connected" ? active : s.connections.find((c) => c.status === "connected");
+    // A new worksheet inherits the selected connection, including one awaiting reconnect.
+    if (active || s.activeConnId) { connectionInitialized.current = true; return; }
+    const connected = worksheetConnections.find((c) => c.status === "connected");
     if (!connected) return;
     connectionInitialized.current = true;
     if (connected.id !== s.activeConnId) s.setActiveConnId(connected.id);
@@ -135,7 +144,7 @@ export default function SqlWorksheet() {
           <Database size={12} />
           <select
             aria-label="Worksheet connection"
-            title="Connection used for worksheet SQL and transactions"
+            title="Connection used for worksheet SQL and transactions · most recently used first"
             value={s.activeConnId}
             disabled={worksheetBusy || !s.connections.length}
             onChange={(e) => {
@@ -145,7 +154,7 @@ export default function SqlWorksheet() {
             className="max-w-64 rounded border border-bdr bg-panel px-2 py-1 text-[12px] text-ink disabled:opacity-50"
           >
             {!s.connections.some((c) => c.id === s.activeConnId) && <option value="">Select connection</option>}
-            {s.connections.map((c) => <option key={c.id} value={c.id}>{c.name}{c.status === "connected" ? " (connected)" : ""}</option>)}
+            {worksheetConnections.map((c) => <option key={c.id} value={c.id}>{c.name}{c.status === "connected" ? " (connected)" : ""}</option>)}
           </select>
           <Btn
             variant="outline"

@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isServerOutputOn, isWorksheetClientDirective, worksheetStatement, worksheetStatements, statementRanges } from './worksheetStatement';
+test('SHOW USER is executed separately from grants with or without a semicolon', () => {
+  for (const show of ['show user;', 'SHOW USER', 'show user -- current session']) {
+    const grant = 'GRANT CREATE SESSION TO app;';
+    const sql = `-- worksheet\n${show}\n${grant}\nREVOKE CREATE SESSION FROM app;`;
+    assert.deepEqual(worksheetStatements(sql, 0, sql.length), [show, grant, 'REVOKE CREATE SESSION FROM app;']);
+    assert.equal(worksheetStatement(sql, sql.indexOf('GRANT')), grant);
+    assert.equal(isWorksheetClientDirective(show), false);
+  }
+});
 test('runs either query from the reported worksheet', () => {
   const sql = '-- worksheet\n-- Ctrl+Enter\nSELECT * FROM categories;\nSELECT * FROM customers;';
   assert.equal(worksheetStatement(sql, sql.indexOf('categories')), 'SELECT * FROM categories;');
