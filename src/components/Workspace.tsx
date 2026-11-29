@@ -12,6 +12,7 @@ import {
   ListChecks,
   Network,
   Play,
+  Plus,
   Table2,
   Terminal,
   UserCog,
@@ -156,7 +157,16 @@ export default function Workspace() {
             </button>
           </div>
         ))}
-
+        {canView("worksheet") && <button
+          type="button"
+          aria-label="New worksheet"
+          title="New worksheet using the current connection"
+          onClick={() => {
+            const number = Math.max(0, ...s.tabs.map(tab => /^Worksheet (\d+)$/.exec(tab.title)).map(match => match ? Number(match[1]) : 0)) + 1;
+            s.openSqlWorksheet("", `Worksheet ${number}`);
+          }}
+          className="sticky right-0 ml-auto flex h-7 w-8 shrink-0 items-center justify-center border-l border-bdrsoft bg-bg text-mute hover:bg-panel3 hover:text-ink"
+        ><Plus size={15} /></button>}
       </div>
 
       {/* tab content */}

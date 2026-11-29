@@ -50,6 +50,7 @@ interface Store {
   toggleSidebar: () => void;
 
   connections: Connection[];
+  recentConnectionIds: string[];
   addConnection: (c: Connection) => void;
   updateConnection: (c: Connection) => void;
   reportConnectionError: (id: string, message: string) => void;
@@ -273,7 +274,8 @@ function loadWorksheets(): { tabs: Tab[]; sql: Record<string, string>; activeId:
       if (!item || typeof item.id !== "string" || !/^t[0-9]+$/.test(item.id) ||
           ids.has(item.id) || typeof item.title !== "string" || typeof item.sql !== "string") continue;
       ids.add(item.id);
-      tabs.push({ id: item.id, kind: "worksheet", title: item.title, payload: typeof item.payload === "string" ? item.payload : undefined });
+      tabs.push({ id: item.id, kind: "worksheet", title: item.title, payload: typeof item.payload === "string" ? item.payload : undefined,
+        connectionId: typeof item.connectionId === "string" ? item.connectionId : undefined });
       sql[item.id] = item.sql;
     }
     if (!tabs.length) return fallback;
@@ -288,23 +290,48 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<"dark" | "light">("light");
   const [sidebarOpen, setSidebarOpen] = useState(() => loadLayout().sidebarOpen);
   const [connections, setConnections] = useState<Connection[]>(loadStoredConnections);
-  const [activeConnId, setActiveConnId] = useState(() => loadStoredConnections()[0]?.id ?? "");
+  const [selectedConnId, setSelectedConnId] = useState(() => loadStoredConnections()[0]?.id ?? "");
   const [initialWorksheets] = useState(loadWorksheets);
+  const [tabs, setTabs] = useState<Tab[]>(() => initialWorksheets.tabs.map(tab => ({ ...tab, connectionId: tab.connectionId ?? selectedConnId })));
+  const [activeTabId, setActiveTabId] = useState(initialWorksheets.activeId);
+  const activeWorksheet = tabs.find(tab => tab.id === activeTabId && tab.kind === "worksheet");
+  const activeConnId = activeWorksheet?.connectionId ?? selectedConnId;
+  const connectionSelection = useRef({ tabId: activeWorksheet?.id, connectionId: activeConnId });
+  connectionSelection.current = { tabId: activeWorksheet?.id, connectionId: activeConnId };
+  const setActiveConnId = useCallback((next: string | ((previous: string) => string)) => {
+    const { tabId, connectionId } = connectionSelection.current;
+    const id = typeof next === "function" ? next(connectionId) : next;
+    connectionSelection.current.connectionId = id;
+    setSelectedConnId(id);
+    if (tabId) setTabs(previous => previous.map(tab => tab.id === tabId ? { ...tab, connectionId: id } : tab));
+  }, []);
+  const [recentConnectionIds, setRecentConnectionIds] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('dataforge.connections.recent') ?? '[]');
+      return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
+    } catch { return []; }
+  });
+  useEffect(() => {
+    if (!activeConnId) return;
+    setRecentConnectionIds(previous => [activeConnId, ...previous.filter(id => id !== activeConnId)].slice(0, 200));
+  }, [activeConnId]);
+  useEffect(() => {
+    try { localStorage.setItem('dataforge.connections.recent', JSON.stringify(recentConnectionIds)); }
+    catch { /* Connection selection still works when browser storage is unavailable. */ }
+  }, [recentConnectionIds]);
   const [reopenWorksheets, setReopenWorksheets] = useState(() => {
     try { return localStorage.getItem(REOPEN_WORKSHEETS_KEY) !== "false"; } catch { return true; }
   });
   const [worksheetSaveError, setWorksheetSaveError] = useState(false);
   const [worksheetMenuFontSize, setWorksheetMenuFontSize] = useFontSizePreference("dataforge-worksheet-menu-font-size", 8);
   const [appFontSize, setAppFontSize] = useFontSizePreference("dataforge-app-font-size", 13);
-  const [tabs, setTabs] = useState<Tab[]>(initialWorksheets.tabs);
-  const [activeTabId, setActiveTabId] = useState(initialWorksheets.activeId);
   const [worksheetSql, setWorksheetSql] = useState<Record<string, string>>(initialWorksheets.sql);
   const worksheetSnapshot = useRef("");
   worksheetSnapshot.current = JSON.stringify({
     version: 1,
     activeId: activeTabId,
     tabs: tabs.filter((tab) => tab.kind === "worksheet").map((tab) => ({
-      id: tab.id, title: tab.title, payload: tab.payload, sql: worksheetSql[tab.id] ?? "",
+      id: tab.id, title: tab.title, payload: tab.payload, connectionId: tab.connectionId, sql: worksheetSql[tab.id] ?? "",
     })),
   });
   const saveWorksheets = useCallback(() => {
@@ -513,7 +540,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       return;
     }
     const id = `t${tabSeq++}`;
-    setTabs((prev) => [...prev, { id, kind, title, payload }]);
+    setTabs((prev) => [...prev, { id, kind, title, payload, ...(kind === "worksheet" ? { connectionId: connectionSelection.current.connectionId } : {}) }]);
     setActiveTabId(id);
   }, [accessRole, toast]);
 
@@ -538,7 +565,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const next = prev.filter((t) => t.id !== id);
       if (next.length === 0) {
         setActiveTabId("t1");
-        return BASE_TABS;
+        return BASE_TABS.map(tab => ({ ...tab, connectionId: connectionSelection.current.connectionId }));
       }
       setActiveTabId((cur) => (cur === id ? next[Math.max(0, idx - 1)].id : cur));
       return next;
@@ -888,7 +915,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
     const id = `t${tabSeq++}`;
     setWorksheetSql((previous) => ({ ...previous, [id]: nextSql }));
-    setTabs((previous) => [...previous, { id, kind: "worksheet", title }]);
+    setTabs((previous) => [...previous, { id, kind: "worksheet", title, connectionId: connectionSelection.current.connectionId }]);
     setActiveTabId(id);
   }, [accessRole]);
 
@@ -1053,6 +1080,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       editingConn,
       setEditingConn,
       activeConnId,
+      recentConnectionIds,
       setActiveConnId,
       reopenWorksheets,
       setReopenWorksheets,
@@ -1115,7 +1143,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       editDataRequest,
       setEditDataRequest,
     }),
-    [appFontSize, setAppFontSize, reopenWorksheets, worksheetMenuFontSize, setWorksheetMenuFontSize, worksheetSaveError, getTransactionId, isAutoCommit, changeTableRow, autoCommit, transactionBusy, toggleAutoCommit, finishTransaction, accessRole, session, refreshSession, theme, sidebarOpen, connections, addConnection, updateConnection, reportConnectionError, captureConnectionStatus, removeConnection, disconnectConn, disconnectAll, reconnectConn, editingConn, activeConnId, tabs, activeTabId, openTab, closeTab, setTabDirty, bumpSchema, refreshGroups, groupRefresh, sql, running, result, runSql, doFormat, planVisible, plan, planLoading, runExplain, schemaBump, history, toggleFavorite, clearHistory, insertSql, openSqlWorksheet, toasts, toast, dismissToast, confirm, wizardOpen, importOpen, exportConnsOpen, importConnsOpen, refreshConnections, selectedObject, editDataRequest]
+    [recentConnectionIds, appFontSize, setAppFontSize, reopenWorksheets, worksheetMenuFontSize, setWorksheetMenuFontSize, worksheetSaveError, getTransactionId, isAutoCommit, changeTableRow, autoCommit, transactionBusy, toggleAutoCommit, finishTransaction, accessRole, session, refreshSession, theme, sidebarOpen, connections, addConnection, updateConnection, reportConnectionError, captureConnectionStatus, removeConnection, disconnectConn, disconnectAll, reconnectConn, editingConn, activeConnId, tabs, activeTabId, openTab, closeTab, setTabDirty, bumpSchema, refreshGroups, groupRefresh, sql, running, result, runSql, doFormat, planVisible, plan, planLoading, runExplain, schemaBump, history, toggleFavorite, clearHistory, insertSql, openSqlWorksheet, toasts, toast, dismissToast, confirm, wizardOpen, importOpen, exportConnsOpen, importConnsOpen, refreshConnections, selectedObject, editDataRequest]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

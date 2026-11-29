@@ -186,6 +186,12 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.2.3 — 2026-11-29</div>
+              <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
+                <li>Run SHOW USER and handle SQL statement terminators correctly in the worksheet.</li>
+                <li>Create worksheets with the + button and select connections ordered by recent use.</li>
+                <li>Remember each worksheet's selected connection when switching tabs and reopening the app.</li>
+              </ul>
               <div className="font-mono text-accenthi">1.2.2 — 2026-11-27</div>
               <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
                 <li>Show workspace account emails for other sessions viewing or editing the same package.</li>

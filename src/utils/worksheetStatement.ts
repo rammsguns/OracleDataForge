@@ -1,5 +1,5 @@
 /** Mask Oracle literals and comments while preserving offsets and line breaks. */
-function mask(sql: string): string {
+export function maskWorksheetSql(sql: string, maskLiterals = true): string {
   const chars = sql.split('');
   const blank = (a: number, b: number) => { for (let j = a; j < b; j++) if (chars[j] !== '\n' && chars[j] !== '\r') chars[j] = ' '; };
   for (let i = 0; i < sql.length;) {
@@ -24,10 +24,12 @@ function mask(sql: string): string {
       const quote = sql[i++];
       while (i < sql.length) { if (sql[i++] === quote) { if (sql[i] === quote) i++; else break; } }
     } else { i++; continue; }
-    blank(start, i);
+    if (maskLiterals || sql.startsWith('--', start) || sql.startsWith('/*', start)) blank(start, i);
   }
   return chars.join('');
 }
+
+const mask = maskWorksheetSql;
 
 /** SQL*Plus client directive; output capture is already enabled by the app. */
 export function isServerOutputOn(sql: string): boolean {
@@ -54,7 +56,7 @@ export function statementRanges(sql: string) {
     // recognize them at statement boundaries, never inside stored PL/SQL.
     const lineEnd = code.indexOf('\n', start);
     const directiveEnd = lineEnd < 0 ? code.length : lineEnd;
-    if (isWorksheetClientDirective(sql.slice(start, directiveEnd))) {
+    if (isWorksheetClientDirective(sql.slice(start, directiveEnd)) || /^show\s+user\s*;?\s*$/i.test(code.slice(start, directiveEnd))) {
       ranges.push({ start, end: directiveEnd });
       start = directiveEnd;
       continue;
