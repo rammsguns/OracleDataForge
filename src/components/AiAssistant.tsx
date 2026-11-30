@@ -8,8 +8,10 @@ import { download } from '../utils/sql';
 import { Btn, inputCls } from './ui';
 import AiMarkdown from './AiMarkdown';
 import AiSettings from './AiSettings';
+import AiTelemetry from './AiTelemetry';
+import type { AiRunMetrics } from '../utils/aiMetrics';
 
-interface Capabilities { enabled: boolean; ready: boolean; model?: string; detail: string; databaseTools: boolean }
+interface Capabilities { enabled: boolean; ready: boolean; model?: string; detail: string; databaseTools: boolean; contextWindowTokens?: number; limits?: { contextBudgetChars: number; maxOutputTokens: number; timeoutMs: number } }
 interface Props { compact?: boolean; source?: string; objectName?: string; connectionId?: string; initialAction?: AiTask }
 let turnSequence = 0;
 export default function AiAssistant({ compact = false, source = '', objectName = '', connectionId, initialAction = 'chat' }: Props) {
@@ -80,6 +82,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
         if (event === 'delta') updateTurn(id, turn => ({ ...turn, content: turn.content + String(data.text ?? '') }));
         if (event === 'tool') setStatus(`Reading ${String(data.name).replace(/_/g, ' ')}…`);
         if (event === 'evidence') updateTurn(id, turn => ({ ...turn, evidence: [...turn.evidence ?? [], { name: String(data.name), content: String(data.content) }] }));
+        if (event === 'metrics') updateTurn(id, turn => ({ ...turn, metrics: data as unknown as AiRunMetrics }));
         if (event === 'error') { terminal = true; setError(String(data.message)); updateTurn(id, turn => ({ ...turn, state: 'error' })); }
         if (event === 'done') { terminal = true; updateTurn(id, turn => ({ ...turn, state: data.outcome === 'complete' ? 'complete' : 'incomplete' })); if (data.detail) setError(String(data.detail)); }
       });
@@ -109,6 +112,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
       <Bot size={18} className="text-accenthi" /><strong className="text-ink">AI Assistant</strong><span className="rounded-full bg-accentdim text-accenthi px-2 py-0.5 text-[10px]">Strata Local</span>
       <span className={`h-2 w-2 rounded-full ${caps?.ready ? 'bg-ok' : 'bg-warn'}`} title={caps?.ready ? 'Ready' : 'Unavailable'} />
       <span className="text-[11px] text-mute break-all">{caps?.model}</span>
+      {caps?.ready && <span className="text-[10px] text-mute">Context: {caps.contextWindowTokens?.toLocaleString() ?? 'not reported'} tokens{caps.limits ? ` · Output cap: ${caps.limits.maxOutputTokens.toLocaleString()}` : ''}</span>}
       <div className="ml-auto flex flex-wrap gap-1">{s.accessRole === 'Administrator' && <Btn disabled={busy} onClick={() => setSettingsOpen(true)} title="AI Settings"><Settings size={12} />Settings</Btn>}<Btn disabled={busy || checking} onClick={() => void refresh()} title="Refresh AI status"><RefreshCw size={12} />{checking ? 'Checking…' : 'Status'}</Btn>
         <Btn disabled={!turns.length || busy} onClick={() => download('oracle-ai-conversation.md', conversationMarkdown(turns, target?.name ?? ''))} title="Export conversation"><Download size={12} />Export</Btn>
         <Btn disabled={busy || !turns.length} onClick={() => { setTurns([]); setError(''); }} title="New conversation"><Trash2 size={12} />New</Btn></div>
@@ -125,6 +129,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
         <div className="flex flex-wrap gap-2 items-center mb-2 text-[11px] text-mute"><strong className="text-accenthi">{turn.role === 'user' ? 'You' : 'Strata Local'}</strong>{turn.state && turn.state !== 'complete' && <span>{turn.state}</span>}
           {turn.role === 'assistant' && turn.content && turn.state !== 'streaming' && <div className="ml-auto flex gap-1"><Btn onClick={() => void copyText(turn.content).then(() => s.toast('success', 'Answer copied')).catch(() => s.toast('error', 'Could not copy answer'))}><Copy size={11} />Copy</Btn><Btn onClick={() => exportDocument(turn)}><FileText size={11} />Save .md</Btn></div>}</div>
         <AiMarkdown text={turn.content} onCode={openCode} disabled={busy || turn.state !== 'complete'} />
+        {turn.metrics && <AiTelemetry metrics={turn.metrics} active={turn.state === 'streaming'} />}
         {!!turn.evidence?.length && <details className="mt-3 text-[11px]"><summary className="cursor-pointer text-mute">Database evidence · {turn.evidence.length} reads</summary>{turn.evidence.map((item, i) => <details key={i} className="mt-2"><summary className="cursor-pointer">{item.name}</summary><pre className="whitespace-pre-wrap break-all max-h-56 overflow-auto bg-bg p-2">{item.content}</pre></details>)}</details>}
       </article>)}
     </div>

@@ -1,10 +1,11 @@
 import type { AiConfig } from "./config.ts";
 import { strataHeaders } from "./config.ts";
+import { metricNumber, type AiCompletionMetrics } from '../../src/utils/aiMetrics.ts';
 
 export interface ToolCall { id: string; type: "function"; function: { name: string; arguments: string } }
 export interface Message { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string }
 export interface ToolDefinition { type: "function"; function: { name: string; description: string; parameters: Record<string, unknown> } }
-export interface Completion { message: Message; limited: boolean }
+export interface Completion { message: Message; limited: boolean; metrics: AiCompletionMetrics }
 
 /** One queue shared by status checks and all conversations on this backend. */
 export class StrataQueue {
@@ -46,7 +47,10 @@ async function boundedText(response: Response, max: number): Promise<string> {
 }
 
 export class StrataClient {
+  private readonly contextWindows = new Map<string, number>();
   constructor(readonly config: AiConfig, private readonly transport: typeof fetch = fetch) {}
+
+  contextWindow(model: string): number | undefined { return this.contextWindows.get(model); }
 
   private async request(path: string, signal: AbortSignal, init: RequestInit = {}): Promise<Response> {
     const response = await this.transport(`${this.config.baseUrl}${path}`, {
@@ -62,12 +66,19 @@ export class StrataClient {
         signal, redirect: "error", headers: await strataHeaders(this.config),
       });
       if (!healthResponse.ok) { await healthResponse.body?.cancel(); throw new Error("Local Strata health check failed."); }
-      const health = await boundedJson(healthResponse) as { status?: string; loaded?: boolean; model_loaded?: boolean };
+      const health = await boundedJson(healthResponse) as { status?: string; loaded?: boolean; model_loaded?: boolean; max_context?: number; model?: string };
       if (!health || health.loaded === false || health.model_loaded === false || !["ok", "healthy", "loaded"].includes(health.status ?? "")) {
         throw new Error("Strata is unloaded or not ready. Load the model in Strata and refresh status.");
       }
-      const models = await boundedJson(await this.request("/models", signal)) as { data?: { id: string }[] };
+      const models = await boundedJson(await this.request("/models", signal)) as { data?: { id: string; meta?: { n_ctx?: number }; max_model_len?: number; context_length?: number; max_context_length?: number }[] };
       const ids = models?.data?.map(model => model.id).filter(id => typeof id === "string" && id.length > 0) ?? [];
+      this.contextWindows.clear();
+      for (const model of models.data ?? []) {
+        const context = [model.meta?.n_ctx, model.max_model_len, model.context_length, model.max_context_length,
+          ...(ids.length === 1 || health.model === model.id ? [health.max_context] : [])]
+          .map(value => metricNumber(value, true)).find(value => value !== undefined && value > 0);
+        if (context !== undefined) this.contextWindows.set(model.id, context);
+      }
       return [...new Set(ids)];
     });
   }
@@ -82,11 +93,25 @@ export class StrataClient {
     return ids[0];
   }
 
-  async complete(model: string, messages: Message[], tools: ToolDefinition[], signal: AbortSignal, delta: (text: string) => void): Promise<Completion> {
+  async complete(model: string, messages: Message[], tools: ToolDefinition[], signal: AbortSignal, delta: (text: string) => void, onMetrics?: (metrics: AiCompletionMetrics) => void): Promise<Completion> {
+    const queuedAt = performance.now();
     return queue.run(signal, async () => {
+      const startedAt = performance.now();
+      let firstTokenAt: number | undefined, lastTokenAt: number | undefined, generationEvents = 0, lastPublished = 0;
+      const metrics: AiCompletionMetrics = { queueMs: startedAt - queuedAt, elapsedMs: 0 };
+      const publish = (force = false) => {
+        const now = performance.now(); metrics.elapsedMs = now - startedAt;
+        if (firstTokenAt !== undefined) metrics.firstTokenMs = firstTokenAt - startedAt;
+        // A buffered single chunk cannot establish a meaningful stream generation rate.
+        if (metrics.speedSource !== 'server' && metrics.outputTokens !== undefined && metrics.outputTokens > 1 && generationEvents > 1 && firstTokenAt !== undefined && lastTokenAt !== undefined && lastTokenAt - firstTokenAt >= 250) {
+          metrics.tokensPerSecond = (metrics.outputTokens - 1) / ((lastTokenAt - firstTokenAt) / 1000); metrics.speedSource = 'observed';
+        }
+        if (force || now - lastPublished >= 250) { lastPublished = now; onMetrics?.({ ...metrics }); }
+      };
+      publish(true);
       const response = await this.request("/chat/completions", signal, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, messages, stream: true, temperature: 0.15, max_tokens: this.config.maxTokens,
+        body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true }, temperature: 0.15, max_tokens: this.config.maxTokens,
           reasoning_effort: "low", ...(tools.length ? { tools, tool_choice: "auto", parallel_tool_calls: false } : {}) }),
       });
       if (!response.body) throw new Error("Strata returned no response stream.");
@@ -99,9 +124,32 @@ export class StrataClient {
         if (data === "[DONE]") { finished = true; return; }
         const payload = JSON.parse(data);
         if (payload.error) throw new Error("Strata could not complete this request.");
+        // Usage can arrive after finish_reason, in an event with no choices.
+        const assign = (field: keyof AiCompletionMetrics, value: unknown, integer = false) => {
+          const number = metricNumber(value, integer);
+          if (number !== undefined) Object.assign(metrics, { [field]: number });
+        };
+        assign('promptTokens', payload.usage?.prompt_tokens, true);
+        assign('outputTokens', payload.usage?.completion_tokens, true);
+        assign('totalTokens', payload.usage?.total_tokens, true);
+        assign('cachedTokens', payload.usage?.prompt_tokens_details?.cached_tokens, true);
+        assign('reasoningTokens', payload.usage?.completion_tokens_details?.reasoning_tokens, true);
+        assign('promptMs', payload.timings?.prompt_ms);
+        assign('decodeMs', payload.timings?.predicted_ms);
+        assign('promptTokensPerSecond', payload.timings?.prompt_per_second);
+        const speed = metricNumber(payload.timings?.predicted_per_second);
+        if (speed !== undefined) { metrics.tokensPerSecond = speed; metrics.speedSource = 'server'; }
+        else if (metrics.speedSource !== 'server' && metrics.outputTokens !== undefined && metrics.decodeMs && metrics.decodeMs > 0) {
+          metrics.tokensPerSecond = metrics.outputTokens / (metrics.decodeMs / 1000); metrics.speedSource = 'server';
+        }
+        if (payload.usage && metricNumber(payload.usage.total_tokens, true) === undefined && metrics.promptTokens !== undefined && metrics.outputTokens !== undefined) metrics.totalTokens = metrics.promptTokens + metrics.outputTokens;
+        publish();
         const choice = payload.choices?.[0]; if (!choice) return;
         if (choice.finish_reason) { finished = true; limited = choice.finish_reason === "length"; }
         const chunk = choice.delta;
+        if (chunk?.content || chunk?.reasoning_content || chunk?.reasoning || chunk?.tool_calls?.length) {
+          lastTokenAt = performance.now(); firstTokenAt ??= lastTokenAt; generationEvents++;
+        }
         if (typeof chunk?.content === "string") { text += chunk.content; delta(chunk.content); }
         for (const part of chunk?.tool_calls ?? []) {
           if (!Number.isInteger(part.index) || part.index < 0 || part.index > 15) throw new Error("Invalid Strata tool response.");
@@ -127,8 +175,9 @@ export class StrataClient {
         if (!finished) throw new Error("Strata stream ended before completion. The displayed answer is incomplete.");
         if ([...calls.values()].some(call => !call.id || !call.function.name)) throw new Error("Strata returned an incomplete tool call.");
         if (!text.trim() && !calls.size) throw new Error("Strata returned no answer. Try a narrower question.");
-        return { message: { role: "assistant", content: text || null, ...(calls.size ? { tool_calls: [...calls.values()] } : {}) }, limited };
-      } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+        publish(true);
+        return { message: { role: "assistant", content: text || null, ...(calls.size ? { tool_calls: [...calls.values()] } : {}) }, limited, metrics: { ...metrics } };
+      } finally { publish(true); await reader.cancel().catch(() => {}); reader.releaseLock(); }
     });
   }
 }

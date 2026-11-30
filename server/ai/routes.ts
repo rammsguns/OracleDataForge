@@ -5,6 +5,7 @@ import type { Express } from 'express';
 import { readAiConfig, type AiConfig } from './config.ts';
 import { StrataClient, type Message } from './strata.ts';
 import { AI_TOOLS, boundToolResult, runAiTool, type AiQuery } from './tools.ts';
+import type { AiRunMetrics } from '../../src/utils/aiMetrics.ts';
 
 export const AI_ACTIONS = ['chat', 'explain', 'plsql', 'tune', 'document', 'troubleshoot', 'tests'] as const;
 export type AiAction = typeof AI_ACTIONS[number];
@@ -75,11 +76,12 @@ export function registerAiRoutes(app: Express, options: AiRouteOptions): void {
   app.get('/api/ai/capabilities', async (_req, res) => {
     const active = settings?.current() ?? config;
     const client = !configurationError() && active ? createClient(active) : undefined;
-    const base = { provider: 'Strata Local', actions: AI_ACTIONS, enabled: Boolean(!configurationError() && active?.enabled), databaseTools: res.locals.role !== 'Analyst' };
+    const base = { provider: 'Strata Local', actions: AI_ACTIONS, enabled: Boolean(!configurationError() && active?.enabled), databaseTools: res.locals.role !== 'Analyst',
+      limits: active ? { contextBudgetChars: active.contextChars, maxOutputTokens: active.maxTokens, timeoutMs: active.timeoutMs } : undefined };
     if (!active?.enabled || !client) { res.json({ ...base, ready: false, detail: configurationError() || 'AI is disabled. Set DATAFORGE_AI_ENABLED=true to use local Strata.' }); return; }
     try {
       const model = await client.ready(AbortSignal.timeout(6000));
-      res.json({ ...base, ready: true, model, detail: 'Local Strata is ready. Database evidence uses the selected connection.' });
+      res.json({ ...base, ready: true, model, contextWindowTokens: client.contextWindow(model), detail: 'Local Strata is ready. Database evidence uses the selected connection.' });
     } catch {
       res.json({ ...base, ready: false, detail: 'Strata is unavailable, unloaded, or its model/key configuration does not match. Open AI Settings to check the API URL, API key and selected model. No other provider is used.' });
     }
@@ -114,6 +116,7 @@ export function registerAiRoutes(app: Express, options: AiRouteOptions): void {
     let tools = target ? AI_TOOLS : [];
     const size = () => JSON.stringify({ messages, tools }).length;
     // Prune complete old conversation turns; keep the current request and system prompt intact.
+    const historyLength = messages.length;
     while (size() > runConfig.contextChars * 0.65 && messages.length > 2) {
       messages.splice(1, 1);
       while (messages.length > 2 && messages[1].role !== 'user') messages.splice(1, 1);
@@ -123,10 +126,17 @@ export function registerAiRoutes(app: Express, options: AiRouteOptions): void {
     res.flushHeaders();
     const emit = (event: string, data: unknown) => { if (!res.destroyed) { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); res.flush?.(); } };
     const heartbeat = setInterval(() => { if (!res.destroyed) { res.write(': waiting\n\n'); res.flush?.(); } }, 15000);
+    const startedAt = performance.now();
+    const metrics: AiRunMetrics = { contextBudgetChars: runConfig.contextChars, maxOutputTokens: runConfig.maxTokens,
+      elapsedMs: 0, toolCalls: 0, prunedHistoryMessages: historyLength - messages.length, rounds: [] };
+    const emitMetrics = () => { metrics.elapsedMs = performance.now() - startedAt; emit('metrics', metrics); };
+    const metricsTimer = setInterval(emitMetrics, 1000);
     let calls = 0;
     try {
+      emitMetrics();
       emit('status', { text: 'Waiting for local Strata…' });
       const model = await client.ready(signal);
+      metrics.model = model; metrics.contextWindowTokens = client.contextWindow(model);
       emit('start', { requestId: randomUUID(), provider: 'Strata Local', model });
       for (let round = 0; round < 10; round++) {
         signal.throwIfAborted();
@@ -140,7 +150,12 @@ export function registerAiRoutes(app: Express, options: AiRouteOptions): void {
           if (message.role === 'tool') message.content = '[Earlier tool evidence pruned to fit context; do not claim unobserved details.]';
         }
         if (size() > runConfig.contextChars - 4000) throw new Error('The evidence context is full. Start a new conversation or narrow the task.');
-        const answer = await client.complete(model, messages, tools, signal, text => emit('delta', { text }));
+        const roundMetrics = { round: round + 1, contextChars: size(), queueMs: 0, elapsedMs: 0, complete: false };
+        metrics.rounds.push(roundMetrics); emitMetrics();
+        const answer = await client.complete(model, messages, tools, signal, text => emit('delta', { text }), update => {
+          Object.assign(roundMetrics, update); emitMetrics();
+        });
+        Object.assign(roundMetrics, answer.metrics, { complete: true }); emitMetrics();
         messages.push(answer.message);
         if (answer.limited) { emit('done', { outcome: 'incomplete', detail: 'Output token limit reached. Narrow the task or ask to continue.' }); return; }
         const requested = answer.message.tool_calls ?? [];
@@ -151,6 +166,7 @@ export function registerAiRoutes(app: Express, options: AiRouteOptions): void {
           let result: unknown;
           if (++calls > 12) result = { error: 'Tool budget exhausted. Finish with existing evidence.' };
           else {
+            metrics.toolCalls++;
             emit('tool', { name: call.function.name, status: 'reading' });
             try {
               if (call.function.arguments.length > 12000) throw new Error('Tool arguments exceed the request limit.');
@@ -169,6 +185,6 @@ export function registerAiRoutes(app: Express, options: AiRouteOptions): void {
       throw new Error('The model did not finish within the turn budget. Ask a narrower question.');
     } catch (error) {
       if (!controller.signal.aborted) emit('error', { code: signal.aborted ? 'timeout' : 'local_ai_error', message: signal.aborted ? 'Local AI timed out. Try a narrower request.' : (error as Error).message });
-    } finally { clearInterval(heartbeat); res.end(); }
+    } finally { clearInterval(heartbeat); clearInterval(metricsTimer); emitMetrics(); res.end(); }
   });
 }

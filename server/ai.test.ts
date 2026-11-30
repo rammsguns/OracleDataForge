@@ -78,6 +78,66 @@ test('early inference EOF fails and output-token exhaustion is explicit', async 
   assert.equal((await limited.complete('test', [], [], signal(), () => {})).limited, true);
 });
 
+test('Strata usage-only tail events preserve exact tokens and engine timings without exposing raw metadata', async () => {
+  const client = mockClient(body => {
+    assert.deepEqual(body.stream_options, { include_usage: true });
+    return stream(packet({ content: 'Answer' }, 'stop') + `data: ${JSON.stringify({ choices: [],
+      usage: { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050, prompt_tokens_details: { cached_tokens: 800 }, completion_tokens_details: { reasoning_tokens: 10 }, private: 'secret' },
+      timings: { prompt_ms: 200, predicted_ms: 1000, prompt_per_second: 1000, predicted_per_second: 50 }, api_key: 'secret' })}\n\ndata: [DONE]\n\n`, true);
+  });
+  const updates: unknown[] = [];
+  const result = await client.complete('test', [], [], signal(), () => {}, value => updates.push(value));
+  assert.equal(result.metrics.promptTokens, 1000); assert.equal(result.metrics.outputTokens, 50);
+  assert.equal(result.metrics.totalTokens, 1050); assert.equal(result.metrics.cachedTokens, 800);
+  assert.equal(result.metrics.reasoningTokens, 10); assert.equal(result.metrics.tokensPerSecond, 50);
+  assert.equal(result.metrics.speedSource, 'server'); assert.equal(result.metrics.promptTokensPerSecond, 1000);
+  assert.ok(result.metrics.firstTokenMs !== undefined); assert.ok(result.metrics.elapsedMs >= result.metrics.firstTokenMs);
+  assert.doesNotMatch(JSON.stringify(updates), /secret|api_key/);
+});
+
+test('missing or invalid provider usage stays unknown instead of counting stream chunks as tokens', async () => {
+  const client = mockClient(() => stream(packet({ content: 'Many words in one chunk.' }, 'stop') + `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: -1, completion_tokens: '25', total_tokens: 1.5 }, timings: { predicted_per_second: -10 } })}\n\n`));
+  const { metrics } = await client.complete('test', [], [], signal(), () => {});
+  assert.equal(metrics.promptTokens, undefined); assert.equal(metrics.outputTokens, undefined);
+  assert.equal(metrics.totalTokens, undefined); assert.equal(metrics.tokensPerSecond, undefined);
+});
+
+test('buffered responses keep token usage but do not invent an observed generation rate', async () => {
+  const client = mockClient(() => new Response(new ReadableStream({ async start(controller) {
+    controller.enqueue(new TextEncoder().encode(packet({ content: 'Answer' }, 'stop')));
+    await new Promise(resolve => setTimeout(resolve, 300));
+    controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 20 } })}\n\n`));
+    controller.close();
+  } })));
+  const { metrics } = await client.complete('test', [], [], signal(), () => {});
+  assert.equal(metrics.outputTokens, 20); assert.equal(metrics.totalTokens, 120);
+  assert.equal(metrics.tokensPerSecond, undefined);
+});
+
+test('observed speed uses generation events and excludes a delayed usage tail', async () => {
+  const client = mockClient(() => new Response(new ReadableStream({ async start(controller) {
+    controller.enqueue(new TextEncoder().encode(packet({ content: 'First' })));
+    await new Promise(resolve => setTimeout(resolve, 300));
+    controller.enqueue(new TextEncoder().encode(packet({ content: ' last' }, 'stop')));
+    await new Promise(resolve => setTimeout(resolve, 300));
+    controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [], usage: { completion_tokens: 31 } })}\n\n`));
+    controller.close();
+  } })));
+  const { metrics } = await client.complete('test', [], [], signal(), () => {});
+  assert.equal(metrics.speedSource, 'observed'); assert.ok(metrics.tokensPerSecond! > 0);
+  assert.ok(metrics.tokensPerSecond! > 30 / ((metrics.elapsedMs - metrics.firstTokenMs!) / 1000));
+});
+
+test('Strata context capacity is discovered from model metadata with a health fallback', async () => {
+  const client = new StrataClient(config, async url => Response.json(String(url).endsWith('/health')
+    ? { status: 'ok', max_context: 65536 } : { data: [{ id: 'model', meta: { n_ctx: 32768 } }] }));
+  assert.equal(await client.ready(signal()), 'model'); assert.equal(client.contextWindow('model'), 32768);
+  const fallback = new StrataClient(config, async url => Response.json(String(url).endsWith('/health')
+    ? { status: 'ok', max_context: 65536 } : { data: [{ id: 'model' }] }));
+  await fallback.ready(signal()); assert.equal(fallback.contextWindow('model'), 65536);
+  assert.equal(fallback.contextWindow('other'), undefined);
+});
+
 test('serial queue cancellation removes a waiting request without overlapping the active one', async () => {
   const queue = new StrataQueue(); let release!: () => void; const held = new Promise<void>(resolve => { release = resolve; });
   const first = queue.run(signal(), () => held);
@@ -128,6 +188,26 @@ test('native route completes evidence/tool round trips on the selected connectio
   const fixture = await server(t, client, async (sql, binds) => { queries.push(sql); assert.equal(binds.owner, 'APP'); return [{ LINE: 4, TEXT: 'PLS-00103' }]; });
   const response = await fixture.post({ action: 'troubleshoot', question: 'Why is BILLING invalid?', connectionId: 'db-a' });
   const body = await response.text(); assert.equal(response.status, 200); assert.match(body, /event: evidence/); assert.match(body, /"outcome":"complete"/); assert.equal(queries.length, 1); assert.equal(rounds, 2);
+});
+
+test('chat telemetry keeps per-round context separate from cumulative usage across database tool rounds', async t => {
+  let round = 0;
+  const fixture = await server(t, mockClient(() => {
+    const first = round++ === 0;
+    return stream(packet(first ? { tool_calls: [{ index: 0, id: 'c1', function: { name: 'compilation_errors', arguments: '{"name":"P"}' } }] } : { content: 'Done' }, first ? 'tool_calls' : 'stop') +
+      `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: first ? 100 : 200, completion_tokens: first ? 10 : 20, prompt_tokens_details: { cached_tokens: first ? 0 : 100 } }, timings: { predicted_per_second: first ? 10 : 20 } })}\n\n`);
+  }));
+  const response = await fixture.post({ question: 'Check P', connectionId: 'db-a' });
+  const body = await response.text();
+  const events = body.split('\n\n').filter(block => block.startsWith('event: metrics')).map(block => JSON.parse(block.split('data: ')[1]));
+  const last = events.at(-1);
+  assert.equal(last.rounds.length, 2); assert.equal(last.rounds[0].promptTokens, 100); assert.equal(last.rounds[1].promptTokens, 200);
+  assert.equal(last.rounds[1].cachedTokens, 100); assert.equal(last.rounds[1].tokensPerSecond, 20);
+  assert.equal(last.rounds[1].complete, true); assert.equal(last.toolCalls, 1);
+  assert.equal(last.contextBudgetChars, config.contextChars); assert.equal(last.maxOutputTokens, config.maxTokens);
+  assert.ok(last.rounds[1].contextChars > last.rounds[0].contextChars);
+  const capabilities = await (await fetch(`${fixture.url}/api/ai/capabilities`)).json();
+  assert.equal(capabilities.limits.contextBudgetChars, config.contextChars);
 });
 
 test('Analyst and unknown roles cannot reach metadata; stale targets fail before inference', async t => {

@@ -105,6 +105,36 @@ Generated code and business descriptions need review; model answers can be wrong
 
 ## Limits and quality settings
 
+### Strata statistics
+
+The assistant header shows the loaded model's token context window and DataForge's
+output cap. Each answer has **Strata details** with generation tokens/s, elapsed time,
+prompt/output counts, prompt-cache reuse, time to first token, DataForge inference-queue
+wait, prefill/decode timing, model rounds, tool calls and trimmed history messages.
+The summary stays visible while streaming; expand it for the full breakdown.
+
+Model context usage is the **latest round's prompt plus output tokens**, divided by
+the capacity advertised in `/v1/models` or `/health`. The character-budget meter is
+DataForge's separate serialized messages/tools limit; it is not a token estimate.
+Each round includes the system prompt, retained conversation and available tools.
+Totals sum reported usage across rounds, so repeated prompts count again and cached
+tokens remain part of prompt tokens. Coverage counts identify partially reported totals.
+
+DataForge requests streaming usage and reads Strata's final `usage` and llama.cpp-style
+`timings`, including usage-only events after the answer finishes. Server timings take
+priority for speed. If only output counts are available, a stream lasting at least
+250 ms between its first and last generation events can show an explicitly approximate
+rate; a buffered single-chunk response or delayed usage event cannot establish one.
+Missing fields say **Not reported**;
+stream chunks are never treated as tokens. First-token time includes prefill and any
+queue inside Strata and can refer to reasoning or tool output. Elapsed time also includes
+readiness checks, queue waits and database tools. Cancelled/failed rounds retain partial
+statistics. These are statistics for the current DataForge request, with no polling of
+other conversations or server request logs, no benchmark inference and no model reloads.
+
+Provider field references: [Strata server](https://github.com/max-solo23/strata/blob/main/serve/server.py)
+and [Strata API metadata documentation](https://github.com/Niko1221/Strata/blob/main/docs/DETAILS.md).
+
 All provider requests across conversations are serialized, with at most eight queued
 requests. A disconnected or cancelled request aborts local inference and interrupts
 an in-flight Oracle call. Database calls use separate sessions, a 15-second call timeout,
