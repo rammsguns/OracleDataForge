@@ -28,9 +28,10 @@ export default function AiAssistant({ compact = false, source = '', objectName =
   const statusController = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
-  const targetId = s.accessRole === 'Analyst' || !useDatabase ? '' : connectionId ?? s.activeConnId;
-  const target = s.connections.find(item => item.id === targetId);
-  const scope = JSON.stringify([targetId, target?.host, target?.port, target?.user, target?.database, target?.authMode, target?.walletId, target?.role, target?.readOnly, s.accessRole, s.session]);
+  const proposalConnectionId = connectionId ?? s.activeConnId;
+  const targetId = s.accessRole === 'Analyst' || !useDatabase ? '' : proposalConnectionId;
+  const target = s.connections.find(item => item.id === proposalConnectionId);
+  const scope = JSON.stringify([proposalConnectionId, target?.host, target?.port, target?.user, target?.database, target?.authMode, target?.walletId, target?.role, target?.readOnly, s.accessRole, s.session]);
   const scopeRef = useRef(scope); scopeRef.current = scope;
   const refresh = async () => {
     statusController.current?.abort(); const abort = new AbortController(); statusController.current = abort;
@@ -98,7 +99,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
   };
   const openCode = s.accessRole === 'Analyst' ? undefined : (code: string) => {
     // Generated code enters a fresh worksheet and keeps its ordinary execution guards.
-    s.openSqlWorksheet(code, 'AI proposal', targetId || undefined);
+    s.openSqlWorksheet(code, 'AI proposal', proposalConnectionId || undefined);
     s.toast('info', 'AI proposal opened in a new worksheet. Review before running.');
   };
   const exportDocument = (turn: AiTurn) => download(`${(object || 'oracle-documentation').replace(/[^\w.-]/g, '_')}.md`, turn.content);

@@ -205,3 +205,13 @@ test('aborted AI queries drop their pooled session instead of making it reusable
   await active; const rejected = assert.rejects(result, /ORA-01013/); abort.abort(); await rejected;
   assert.deepEqual(closed, [true]);
 });
+
+test('ordinary connection acquisition rejects and drops sessions that race an explicit disconnect', async () => {
+  const access = new AiConnectionAccess(), target = {}, session = {};
+  const openingState = access.capture(target); let dropped: object | undefined;
+  access.disconnect(target);
+  await assert.rejects(access.acceptConnection(target, openingState, session, async value => { dropped = value; }), AiConnectionUnavailable);
+  assert.equal(dropped, session); assert.throws(() => access.assertConnected(target), AiConnectionUnavailable);
+  const reconnected = access.capture(target); access.markReconnected(target, reconnected);
+  assert.equal(await access.acceptConnection(target, reconnected, session, async () => { throw new Error('must not drop'); }), session);
+});

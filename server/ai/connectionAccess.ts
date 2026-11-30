@@ -22,6 +22,11 @@ export class AiConnectionAccess {
     expected.connected = true;
     return true;
   }
+  async acceptConnection<Session>(connection: object, expected: ConnectionState, session: Session, drop: (session: Session) => Promise<void>): Promise<Session> {
+    if (this.markConnected(connection, expected)) return session;
+    await drop(session);
+    throw new AiConnectionUnavailable();
+  }
   disconnect(connection: object): void { this.states.set(connection, { connected: false, explicitlyDisconnected: true }); }
   assertConnected(connection: object, expected = this.capture(connection)): void {
     if (this.capture(connection) !== expected || !expected.connected) throw new AiConnectionUnavailable();

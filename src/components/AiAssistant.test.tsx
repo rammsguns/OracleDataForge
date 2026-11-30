@@ -17,10 +17,10 @@ const caps = { enabled: true, ready: true, model: 'local-model', databaseTools: 
 
 function setup(t: TestContext) {
   const host = browser.document.createElement('div'); browser.document.body.append(host);
-  const root = createRoot(host as unknown as HTMLElement); const opened: string[] = [];
+  const root = createRoot(host as unknown as HTMLElement); const opened: string[] = []; const openedTargets: (string | undefined)[] = [];
   const studio = (connection = 'db-a', role = 'Developer', status = 'connected', hostName = 'original-host') => ({
     activeConnId: connection, accessRole: role, session: null, toast: () => {}, setActiveConnId: () => {},
-    connections: [{ id: connection, name: `Database ${connection}`, user: 'APP', host: hostName, status }], openSqlWorksheet: (code: string) => opened.push(code),
+    connections: [{ id: connection, name: `Database ${connection}`, user: 'APP', host: hostName, status }], openSqlWorksheet: (code: string, _title: string, targetId?: string) => { opened.push(code); openedTargets.push(targetId); },
   }) as unknown as ReturnType<typeof useStudio>;
   const render = (connection = 'db-a', role = 'Developer', status = 'connected', hostName = 'original-host') => act(async () => root.render(<StudioSnapshot value={studio(connection, role, status, hostName)}><AiAssistant source="PACKAGE demo AS END;" objectName="APP.DEMO" initialAction="document" /></StudioSnapshot>));
   const click = async (label: string) => {
@@ -28,7 +28,7 @@ function setup(t: TestContext) {
     assert.ok(button, `Missing button: ${label}`); await act(async () => button.click());
   };
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
-  return { host, root, studio, render, click, opened };
+  return { host, root, studio, render, click, opened, openedTargets };
 }
 
 test('AI document workflow attaches source, displays evidence and opens proposed code without execution', async t => {
@@ -168,4 +168,14 @@ test('assistant history is cleared when a saved connection changes host under th
   await render('db-a', 'Developer', 'connected', 'replacement-host');
   assert.doesNotMatch(host.textContent!, /Evidence from original host/);
   await click('Ask'); assert.deepEqual(bodies[1].history, []);
+});
+
+test('SQL proposals keep the fixed editor connection when database evidence is disabled', async t => {
+  t.mock.method(globalThis, 'fetch', async (url: string) => url.endsWith('capabilities') ? Response.json(caps) : new Response(event('delta', { text: '```sql\nSELECT 1 FROM dual;\n```' }) + event('done', { outcome: 'complete' })));
+  const { host, root, studio, click, openedTargets } = setup(t);
+  await act(async () => root.render(<StudioSnapshot value={studio('db-a')}><AiAssistant source="SELECT 1 FROM dual;" connectionId="fixed-editor-target" /></StudioSnapshot>));
+  const evidence = host.querySelector('input[type="checkbox"]')!;
+  await act(async () => (evidence as unknown as HTMLInputElement).click());
+  await click('Ask'); await click('Open in worksheet');
+  assert.deepEqual(openedTargets, ['fixed-editor-target']);
 });

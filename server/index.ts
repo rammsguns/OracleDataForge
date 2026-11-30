@@ -969,8 +969,7 @@ async function getOraConn(c: LiveConnection): Promise<oracledb.Connection> {
     const pool = await getOraPool(c);
     conn = await setOraSessionModule(await pool.getConnection());
   }
-  aiConnections.markConnected(c, availability);
-  return conn;
+  return aiConnections.acceptConnection(c, availability, conn, session => session.close({ drop: true }).catch(() => {}));
 }
 
 async function oraTest(cfg: ConnConfig): Promise<string> {
