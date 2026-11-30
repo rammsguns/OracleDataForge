@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, ArrowDown, ArrowUp, ChevronRight, CircleAlert, Filter, Lock, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { api, ConfirmRequiredError, type RowChangeRequest, type RowEditColumn, type TableRowsResult } from "../utils/api";
 import type { CellValue } from "../types";
 import { getRowEditor, setRowEditor } from "../utils/dataBrowserCache";
@@ -44,6 +45,7 @@ export default function RowEditor({ table, connId }: { table: string; connId: st
   const [filter, setFilter] = useState(cached?.filter ?? "");
   const [columnSearch, setColumnSearch] = useState(cached?.columnSearch ?? "");
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(cached?.sort ?? null);
+  useAiContext('row-editor', () => ({ connectionId: connId, data: { table, page, columns: data?.columns, loading, error, editingRow: !!editing, addingRow: !!adding, sort, note: 'Row values, filters, ROWIDs and draft values are not attached.' } }), 20);
   const autoCommit = s.isAutoCommit(connId);
   const getTransactionId = s.getTransactionId;
 

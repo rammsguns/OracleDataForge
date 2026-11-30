@@ -14,6 +14,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import type { CopyExisting, CopyKind, ObjectCopyObjectResult, ObjectCopyPlan, ObjectCopyResult } from "../utils/api";
 import {
   getObjectCopyRun,
@@ -137,6 +138,7 @@ export default function ObjectCopy({ sourceId, targetId }: { sourceId: string; t
   const [, force] = useState(0);
   useEffect(() => subscribeObjectCopyRun(key, () => force((n) => n + 1)), [key]);
   const run = getObjectCopyRun(key);
+  useAiContext('object-copy', () => ({ database: false, data: { sourceId, targetId, run, note: 'Object copy spans two connections. No AI-triggered deployment or copy.' } }), 20);
 
   // elapsed counter — the only honest progress signal there is, since nothing streams back
   const [now, setNow] = useState(Date.now());

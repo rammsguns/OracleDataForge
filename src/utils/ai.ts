@@ -1,4 +1,5 @@
-import type { AiRunMetrics } from './aiMetrics';
+import type { AiRunMetrics } from './aiMetrics.ts';
+import type { AiIdeAction } from './aiWorkspace.ts';
 
 export const AI_TASKS = [
   { id: 'chat', label: 'Ask anything', hint: 'Help with SQL, database design, administration, migrations, or any Oracle task.' },
@@ -15,6 +16,7 @@ export interface AiTurn {
   state?: 'streaming' | 'complete' | 'incomplete' | 'cancelled' | 'error';
   evidence?: { name: string; content: string }[];
   metrics?: AiRunMetrics;
+  ideActions?: AiIdeAction[];
 }
 export function aiHistory(turns: AiTurn[]): { role: 'user' | 'assistant'; content: string }[] {
   // Token-limited answers remain explicitly partial so users can continue them; failed/cancelled turns are omitted.

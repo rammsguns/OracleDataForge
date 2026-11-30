@@ -22,6 +22,7 @@ import {
   Users,
 } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { useTabActive } from "../state/tabActivity";
 import { api, type DbaInsights, type DbaReport, type InsightArea, type InsightFinding, type InsightSeverity } from "../utils/api";
 import { AREA_LABEL, bySeverity, fmtCount, healthLabel, healthScore } from "../utils/dbaAdvisor";
@@ -316,6 +317,7 @@ export default function DbaAdvisor() {
   const [tab, setTab] = useState<Tab>("overview");
   const [auto, setAuto] = useState(true);
   const [sampledAt, setSampledAt] = useState<Date | null>(null);
+  useAiContext('dba-advisor', () => ({ data: { area: tab, sampledAt, error, insightError, loading, report, insights } }), 20);
   const requestId = useRef(0);
 
   const load = useCallback(() => {

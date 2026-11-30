@@ -33,6 +33,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import {
   api,
   type AdvisorFinding,
@@ -161,6 +162,7 @@ export default function TableDesigner({ table, tabId }: { table: string; tabId: 
   const [advisor, setAdvisor] = useState<TableAdvisor | null>(null);
   const [advisorLoading, setAdvisorLoading] = useState(false);
   const [maintMenu, setMaintMenu] = useState<{ x: number; y: number } | null>(null);
+  useAiContext('table-designer', () => ({ objectName: `"${table.replace(/"/g, '""')}"`, data: { table, view, draft: buf, statistics: stats, storage, advisor, applyResult, error: loadErr, loading } }));
   const dragCid = useRef<string | null>(null);
 
   const connId = conn?.id;

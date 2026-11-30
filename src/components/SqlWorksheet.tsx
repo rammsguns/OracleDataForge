@@ -16,6 +16,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import SqlEditor from "./SqlEditor";
 import FontSizeControl from "./FontSizeControl";
 import AssistPanel from "./AssistPanel";
@@ -29,6 +30,8 @@ export default function SqlWorksheet() {
   const s = useStudio();
   const [assistOpen, setAssistOpen] = useState(false);
   const [selection, setSelection] = useState({start: 0, end: 0, source: s.sql});
+  const askAi = useAiContext('worksheet', () => ({ source: selection.source === s.sql && selection.end > selection.start ? s.sql.slice(selection.start, selection.end) : s.sql,
+    data: { selection: selection.source === s.sql ? { start: selection.start, end: selection.end } : null, error: s.result?.error, durationMs: s.result?.durationMs, rowsReturned: s.result?.rowsReturned, resultColumns: s.result?.columns, plan: s.plan, autoCommit: s.autoCommit, note: 'Application result rows are not attached.' } }));
   const [reconnecting, setReconnecting] = useState(false);
   const reconnectingRef = useRef(false);
   const activeConnection = s.connections.find((c) => c.id === s.activeConnId);
@@ -122,7 +125,7 @@ export default function SqlWorksheet() {
           <ListTree size={13} />
           Explain
         </Btn>
-        <Btn variant="outline" onClick={() => setAssistOpen(open => !open)}>AI Assistant</Btn>
+        <Btn variant="outline" onClick={() => askAi ? askAi('explain') : setAssistOpen(open => !open)}>AI Assistant</Btn>
         <Btn variant="outline" onClick={s.doFormat} title="Format SQL (Ctrl+Shift+F)">
           <AlignLeft size={13} />
           Format

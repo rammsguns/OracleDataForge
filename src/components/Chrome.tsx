@@ -187,6 +187,11 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.0 — 2026-11-30</div>
+              <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
+                <li>Ask Strata AI from every workspace tool using the selected session, SQL, object, findings, or loaded view context.</li>
+                <li>Investigate RAC sessions and DBA sections with read-only evidence, and open suggested IDE tools or SQL proposals for review.</li>
+              </ul>
               <div className="font-mono text-accenthi">1.3.2 — 2026-11-30</div>
               <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
                 <li>Show Strata generation speed, token usage, cache reuse, queue time, and first-token latency for each answer.</li>

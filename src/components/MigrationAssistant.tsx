@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowRight, CheckCircle2, Copy, Diff, EyeOff, GitCompareArrows, PencilLine, PlusCircle, ShieldAlert, XCircle } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { api, type ApplyStmtResult, type ApplyTableResult, type TableMeta } from "../utils/api";
 import { compareTables, type TableComparison } from "../utils/tableCompare";
 import { tokenize } from "../utils/sql";
@@ -156,6 +157,8 @@ export default function MigrationAssistant() {
   const [showFullLog, setShowFullLog] = useState(false);
   const [ignoredAll, setIgnoredAll] = useState<Record<string, IgnoredStatement[]>>(loadIgnored);
   const [showIgnored, setShowIgnored] = useState(false);
+  useAiContext('migration', () => ({ database: false, data: { sourceConnection: oracleConns.find(c => c.id === sourceId)?.name, targetConnection: oracleConns.find(c => c.id === targetId)?.name, mode, phase, selected: [...selected], error, progress, report, results: outcome?.results.map(table => ({ name: table.name, status: table.status, missingSequences: table.missingSequences })), targetOnly: outcome?.targetOnly, truncated: outcome?.truncated,
+    note: 'This workflow spans two connections. Fresh database reads are off by default. Review target and DDL commit effects before applying changes.' } }));
   // Copy objects can un-ignore a statement from its side; pick that up instead of overwriting it
   useEffect(() => {
     const sync = () => setIgnoredAll(loadIgnored());

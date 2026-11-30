@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleAlert, Pencil, RefreshCw, Table2, Upload } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { api, type LiveQueryResult } from "../utils/api";
 import ResultsGrid from "./ResultsGrid";
 import RowEditor from "./RowEditor";
@@ -33,6 +34,7 @@ export default function DataBrowser({ table }: { table: string }) {
   const [mode, setMode] = useState<"view" | "edit">(() => getDataMode(cacheKey));
   useEffect(() => setDataMode(cacheKey, mode), [cacheKey, mode]);
   const conn = s.connections.find((c) => c.id === s.activeConnId);
+  useAiContext('table-data', () => ({ objectName: `"${table.replace(/"/g, '""')}"`, data: { table, mode, rowLimit, columns: liveData?.columns, rowsLoaded: liveData?.rows.length, error: liveError, loading, note: 'Application row values and pending row edits are not attached.' } }));
   // rows are written one statement at a time, so the same roles that may run a write may edit
   const canEdit = (s.accessRole === "Administrator" || s.accessRole === "Developer") && conn?.engine === "oracle" && !conn.readOnly;
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, Hammer, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { Badge, Btn, EmptyState, Spinner } from "./ui";
 import {
   compileRunKey,
@@ -43,6 +44,7 @@ export default function CompileInvalid({ payload }: { payload: string }) {
   const [, force] = useState(0);
   useEffect(() => subscribeCompileRun(key, () => force((n) => n + 1)), [key]);
   const run = getCompileRun(key);
+  useAiContext('invalid-objects', () => ({ data: { scope: ref, status: run?.status, report: run?.report, result: run?.result, error: run?.error } }));
 
   // elapsed counter — the only honest progress signal we have (nothing streams)
   const [now, setNow] = useState(Date.now());

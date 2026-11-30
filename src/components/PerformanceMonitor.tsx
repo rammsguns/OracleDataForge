@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, AlertTriangle, CircleCheck, CircleX, HardDrive, Info, RefreshCcw, Timer, Users } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { useTabActive } from "../state/tabActivity";
 import { api, type PerfReport } from "../utils/api";
 import { Badge, Btn, EmptyState, Spinner } from "./ui";
@@ -73,6 +74,7 @@ function LivePerf({ connId, connName }: { connId: string; connName: string }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
+  const askAi = useAiContext('performance', () => ({ connectionId: connId, data: { error, loading, report, note: 'Cached SQL totals are cumulative, not interval measurements.' } }), 20);
 
   const load = useCallback(() => {
     const current = ++requestId.current;
@@ -190,7 +192,7 @@ function LivePerf({ connId, connName }: { connId: string; connName: string }) {
           ) : (
             <div className="space-y-2">
               {report.slowQueries.map((q, i) => (
-                <button
+                <div key={i} className="flex gap-2 items-center"><button
                   key={i}
                   className="w-full flex items-center gap-3 border border-bdrsoft rounded-lg px-3 py-2 hover:border-accent/50 hover:bg-accentdim text-left transition-colors"
                   onClick={() => {
@@ -205,7 +207,7 @@ function LivePerf({ connId, connName }: { connId: string; connName: string }) {
                     <div className="text-[10.5px] text-mute mt-0.5">{q.execs.toLocaleString()} executions · {q.totalS.toLocaleString()}s total</div>
                   </div>
                   <span className={`text-[13px] font-bold tabular-nums w-20 text-right ${q.avgMs > 100 ? "text-warn" : "text-ink"}`}>{q.avgMs.toLocaleString()} ms</span>
-                </button>
+                </button><Btn variant="outline" onClick={() => askAi?.('tune', `Investigate this cached statement and propose a tuning plan. Statistics: ${JSON.stringify(q)}`)} disabled={!askAi}>Tune with AI</Btn></div>
               ))}
             </div>
           )}

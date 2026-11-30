@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Activity, ArchiveRestore, CalendarClock, ChevronDown, ChevronRight, ChevronsDownUp, Database, FileCode2, Folder, FolderOpen, Gauge, HardDrive, ListFilter, Plus, RefreshCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Terminal } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { api, type DbaManagementReport } from "../utils/api";
 import { dbaModules, type DbaPage } from "../utils/dbaModules";
 import DbaStorage from "./DbaStorage";
@@ -17,6 +18,7 @@ function CatalogPage({ connectionId, page }: { connectionId: string; page: DbaPa
   const [error, setError] = useState("");
   const [revision, refresh] = useState(0);
   const [filter, setFilter] = useState("");
+  useAiContext('dba-catalog', () => ({ connectionId, data: { page: page.id, title: page.label, filter, report, error, loading } }), 20);
   useEffect(() => {
     let cancelled = false;
     setLoading(true); setError(""); setReport(null);
@@ -49,19 +51,20 @@ function CatalogPage({ connectionId, page }: { connectionId: string; page: DbaPa
   </div>;
 }
 
-export default function DbaManager() {
+export default function DbaManager({ initialPage }: { initialPage?: string } = {}) {
   const s = useStudio();
   const connections = s.connections.filter(c => c.live && c.engine === "oracle");
   const conn = connections.find(c => c.id === s.activeConnId);
-  const [selected, setSelected] = useState("instance");
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({ status: true });
+  const [selected, setSelected] = useState(() => dbaModules.some(module => module.pages.some(page => page.id === initialPage)) ? initialPage! : "instance");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => ({ [dbaModules.find(module => module.pages.some(page => page.id === initialPage))?.id ?? "status"]: true }));
   const [collapsedConnections, setCollapsedConnections] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const module = dbaModules.find(m => m.pages.some(p => p.id === selected))!;
   const page = module.pages.find(p => p.id === selected)!;
   const connected = conn?.status === "connected";
+  const askAi = useAiContext('dba-navigation', () => ({ connectionId: conn?.id, data: { module: module.label, page: page.id, title: page.label, description: page.description, connected } }), 0);
   return <div className="h-full flex flex-col min-h-0 bg-panel text-[13px]">
-    <header className="h-11 shrink-0 px-3 flex items-center gap-2 border-b border-bdr bg-panel2"><Database size={16} className="text-accenthi" /><h2 className="font-semibold">DBA Manager</h2><span className="text-mute text-xs hidden md:inline">Database administration</span><div className="ml-auto">{conn && <Badge tone={connected ? "ok" : "neutral"}>{conn.name} · {connected ? "Connected" : "Offline"}</Badge>}</div></header>
+    <header className="min-h-11 shrink-0 px-3 py-2 flex flex-wrap items-center gap-2 border-b border-bdr bg-panel2"><Database size={16} className="text-accenthi" /><h2 className="font-semibold">DBA Manager</h2><span className="text-mute text-xs hidden md:inline">Database administration</span><Btn variant="outline" disabled={!askAi} onClick={() => askAi?.('troubleshoot', `Explain the ${page.label} section, analyze its loaded evidence and suggest checks or reviewable changes.`)}>Ask AI about {page.label}</Btn><div className="ml-auto">{conn && <Badge tone={connected ? "ok" : "neutral"}>{conn.name} · {connected ? "Connected" : "Offline"}</Badge>}</div></header>
     <div className="flex flex-1 min-h-0 min-w-0">
       <aside className="w-64 min-w-52 max-w-[45%] shrink-0 border-r border-bdr bg-bg flex flex-col" aria-label="DBA navigation">
         <div className="h-10 px-3 flex items-center border-b border-bdrsoft gap-1"><span className="text-[11px] uppercase tracking-wider font-semibold text-mute mr-auto">Connections</span><Btn variant="toolbar" title="New Oracle connection" onClick={() => s.setWizardOpen(true)}><Plus size={14} /></Btn><Btn variant="toolbar" title="Collapse all modules" onClick={() => { setExpanded({}); setCollapsedConnections(Object.fromEntries(connections.map(c => [c.id, true]))); }}><ChevronsDownUp size={14} /></Btn></div>
