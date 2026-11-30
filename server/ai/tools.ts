@@ -1,3 +1,4 @@
+import { AiConnectionUnavailable } from './connectionAccess.ts';
 import type { ToolDefinition } from './strata.ts';
 
 export type AiQuery = (sql: string, binds: Record<string, string | number>, maxRows: number) => Promise<Record<string, unknown>[]>;
@@ -41,6 +42,7 @@ export async function runAiTool(name: string, args: Record<string, unknown>, sch
       return { evidence: label, rows: result.slice(0, limit), truncated: result.length > limit };
     } catch (error) {
       // Do not turn missing privileges into a misleading empty success, or echo SQL/credentials.
+      if (error instanceof AiConnectionUnavailable) return { evidence: label, unavailable: true, error: error.message };
       const code = /ORA-\d{5}/.exec(String((error as Error).message))?.[0];
       return { evidence: label, unavailable: true, error: code ?? 'Database evidence unavailable' };
     }

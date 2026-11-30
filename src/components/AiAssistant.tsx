@@ -58,6 +58,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
     const prompt = question.trim() || (action === 'document' ? `Document ${object || 'the supplied source'} in detail.` : AI_TASKS.find(task => task.id === action)!.hint);
     if (!question.trim() && !object.trim() && !(includeSource && source)) { setError('Enter a question, object name, or attach source.'); return; }
     if (useDatabase && s.accessRole !== 'Analyst' && !targetId) { setError('Select a connection or turn off database evidence for a general question.'); return; }
+    if (targetId && target?.status !== 'connected') { setError('Reconnect the selected connection before requesting database evidence, or turn off Database evidence for general help.'); return; }
     const abort = new AbortController(); controller.current = abort; const requestScope = scope;
     const id = `ai-${++turnSequence}`;
     const history = aiHistory(turns);

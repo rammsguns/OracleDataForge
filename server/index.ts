@@ -13,6 +13,7 @@ import { readDbmsOutput, withDbmsOutput, type DbmsOutput } from "./dbmsOutput.ts
 import { appendDbaAudit, readDbaAudit } from "./dbaAudit.ts";
 import { storageChangeSql, type StorageChange } from "../src/utils/dbaSql.ts";
 import { selectManagementQueries } from "./dbaManagement.ts";
+import { AiConnectionAccess, AiConnectionUnavailable } from "./ai/connectionAccess.ts";
 import { registerAiRoutes } from "./ai/routes.ts";
 import { globalSessionsSql, localSessionsSql, globalConnectInfoSql, localConnectInfoSql, killSessionSql, sessionIdentifier, sessionResourcesSql, sessionResourceStats } from "./oracleSessions.ts";
 import compression from "compression";
@@ -179,6 +180,7 @@ interface QueryOutcome extends Partial<DbmsOutput> {
 
 // Connection registry, persisted with AES-256-GCM when DATAFORGE_ENCRYPTION_KEY is set.
 const registry = new Map<string, LiveConnection>();
+const aiConnections = new AiConnectionAccess();
 let seq = 1;
 
 const DATA_DIR = path.resolve(import.meta.dirname, "../data");
@@ -526,6 +528,7 @@ function wouldOrphanAdministrators(targetId: string, roleOverride?: Role, status
  * uses it to tell "disconnected" from "already disconnected".
  */
 async function closePools(c: LiveConnection): Promise<boolean> {
+  aiConnections.disconnect(c);
   let wasOpen = await worksheetSessions.closeDatabase(c.id);
   if (c.oraPool) {
     wasOpen = true;
@@ -952,16 +955,22 @@ async function getOraPool(c: LiveConnection): Promise<oracledb.Pool> {
  * that has to be AS SYSDBA (or SYSOPER, SYSBACKUP…) is opened standalone for each query.
  */
 async function getOraConn(c: LiveConnection): Promise<oracledb.Connection> {
+  const availability = aiConnections.capture(c);
   const privilege = oraPrivilege(c);
+  let conn: oracledb.Connection;
   if (privilege !== undefined) {
-    return setOraSessionModule(await oracledb.getConnection({
+    conn = await setOraSessionModule(await oracledb.getConnection({
       user: c.user, password: c.password, connectString: oraConnectString(c),
       ...oraWalletOptions(c),
       privilege, connectTimeout: 8,
     }));
   }
-  const pool = await getOraPool(c);
-  return setOraSessionModule(await pool.getConnection());
+  else {
+    const pool = await getOraPool(c);
+    conn = await setOraSessionModule(await pool.getConnection());
+  }
+  aiConnections.markConnected(c, availability);
+  return conn;
 }
 
 async function oraTest(cfg: ConnConfig): Promise<string> {
@@ -4964,25 +4973,25 @@ registerAiRoutes(app, {
     if (!selected) return null;
     return {
       name: selected.name,
+      assertAvailable: () => aiConnections.assertConnected(selected),
       schema: selected.user.toUpperCase(),
       query: async (sql, binds, maxRows) => {
         signal.throwIfAborted();
         if (registry.get(id) !== selected) throw new Error("Selected connection changed. Start a new AI request.");
         // Dedicated short-lived session: never join or commit a worksheet transaction.
-        const conn = await getOraConn(selected);
-        const cancel = () => { void conn.break().catch(() => {}); };
-        try {
-          signal.throwIfAborted();
-          conn.callTimeout = 15000;
-          signal.addEventListener("abort", cancel, { once: true });
-          const result = await conn.execute<Record<string, unknown>>(sql, binds, {
-            outFormat: oracledb.OUT_FORMAT_OBJECT, maxRows, fetchArraySize: Math.min(maxRows, 100),
-          });
-          return result.rows ?? [];
-        } finally {
-          signal.removeEventListener("abort", cancel);
-          await conn.close().catch(() => {});
-        }
+        return aiConnections.withConnection(selected, () => getOraConn(selected), async conn => {
+          const cancel = () => { void conn.break().catch(() => {}); };
+          try {
+            signal.throwIfAborted();
+            if (registry.get(id) !== selected) throw new Error("Selected connection changed. Start a new AI request.");
+            conn.callTimeout = 15000;
+            signal.addEventListener("abort", cancel, { once: true });
+            const result = await conn.execute<Record<string, unknown>>(sql, binds, {
+              outFormat: oracledb.OUT_FORMAT_OBJECT, maxRows, fetchArraySize: Math.min(maxRows, 100),
+            });
+            return result.rows ?? [];
+          } finally { signal.removeEventListener("abort", cancel); }
+        }, (conn, drop) => conn.close({ drop }).catch(() => {}));
       },
     };
   },
@@ -5706,8 +5715,10 @@ app.post("/api/connections/:id/reconnect", async (req, res) => {
   if (!c) return res.status(404).json({ error: "Unknown connection (backend may have restarted — recreate it)" });
   try { await closePools(c); } catch (e) { return res.status(409).json({ error: errMsg(e) }); }
   const started = Date.now();
+  const availability = aiConnections.capture(c);
   try {
     const version = await oraTest(c);
+    if (registry.get(c.id) !== c || !aiConnections.markReconnected(c, availability)) throw new AiConnectionUnavailable();
     res.json({ ok: true, version, ms: Date.now() - started });
   } catch (e) {
     res.json({ ok: false, error: withNetworkHint(errMsg(e), c.host) });

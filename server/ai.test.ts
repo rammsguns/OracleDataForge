@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AiConnectionAccess, AiConnectionUnavailable } from './ai/connectionAccess.ts';
 import { once } from 'node:events';
 import test, { type TestContext } from 'node:test';
 import express from 'express';
@@ -28,10 +29,10 @@ function mockClient(completions: (body: Record<string, unknown>, init: RequestIn
     return completions(JSON.parse(String(init?.body)), init!);
   });
 }
-async function server(t: TestContext, client: StrataClient, query: AiQuery = async () => []) {
+async function server(t: TestContext, client: StrataClient, query: AiQuery = async () => [], assertAvailable?: () => void) {
   const app = express(); app.use(express.json());
   app.use((req, res, next) => { res.locals.role = req.headers['x-test-role'] ?? 'Developer'; next(); });
-  registerAiRoutes(app, { config, client, resolveTarget: id => id === 'db-a' ? { name: 'Database A', schema: 'APP', query } : null });
+  registerAiRoutes(app, { config, client, resolveTarget: id => id === 'db-a' ? { name: 'Database A', schema: 'APP', query, assertAvailable } : null });
   const listener = app.listen(0, '127.0.0.1'); await once(listener, 'listening');
   t.after(() => { listener.closeAllConnections(); listener.close(); });
   const address = listener.address(); assert.ok(address && typeof address !== 'string');
@@ -149,4 +150,48 @@ test('disconnect aborts the upstream Strata request', async t => {
   const response = await fixture.post({ question: 'Help' }); await waiting;
   await response.body!.cancel();
   await Promise.race([cancelled, new Promise((_, reject) => setTimeout(() => reject(new Error('upstream was not aborted')), 1500))]);
+});
+
+test('idle AI evidence never opens a session and disconnect blocks reads until explicitly reconnected', async () => {
+  const access = new AiConnectionAccess(), target = {};
+  let opens = 0; const closed: boolean[] = [];
+  const read = () => access.withConnection(target, async () => { opens++; return {}; }, async () => 'evidence', async (_session, drop) => { closed.push(drop); });
+  await assert.rejects(read(), AiConnectionUnavailable); assert.equal(opens, 0);
+  access.markConnected(target);
+  assert.equal(await read(), 'evidence'); assert.equal(opens, 1); assert.deepEqual(closed, [false]);
+  access.disconnect(target); await assert.rejects(read(), AiConnectionUnavailable); assert.equal(opens, 1);
+  assert.equal(access.markConnected(target), false); // A passive metadata request cannot undo intentional disconnect.
+  await assert.rejects(read(), AiConnectionUnavailable);
+  access.markReconnected(target); assert.equal(await read(), 'evidence');
+});
+
+test('disconnect during AI session acquisition cannot be undone by a late open or a new reconnect', async () => {
+  const access = new AiConnectionAccess(), target = {}; access.markConnected(target);
+  const oldState = access.capture(target);
+  let finish!: (session: object) => void; const opening = new Promise<object>(resolve => { finish = resolve; });
+  let reads = 0; const closed: boolean[] = [];
+  const result = access.withConnection(target, () => opening, async () => { reads++; return 'must not read'; }, async (_session, drop) => { closed.push(drop); });
+  access.disconnect(target);
+  assert.equal(access.markConnected(target, oldState), false);
+  access.markReconnected(target); // A different explicit reconnect does not revive the old AI read.
+  const rejected = assert.rejects(result, AiConnectionUnavailable); finish({}); await rejected;
+  assert.equal(reads, 0); assert.deepEqual(closed, [true]);
+});
+
+test('disconnect during a metadata query discards its results and drops the dedicated session', async () => {
+  const access = new AiConnectionAccess(), target = {}; access.markConnected(target);
+  let finish!: (value: string) => void; const reading = new Promise<string>(resolve => { finish = resolve; });
+  let started!: () => void; const active = new Promise<void>(resolve => { started = resolve; });
+  const closed: boolean[] = [];
+  const result = access.withConnection(target, async () => ({}), async () => { started(); return reading; }, async (_session, drop) => { closed.push(drop); });
+  await active; access.disconnect(target);
+  const rejected = assert.rejects(result, AiConnectionUnavailable); finish('stale evidence'); await rejected;
+  assert.deepEqual(closed, [true]);
+});
+
+test('a disconnected database target is rejected before any Strata inference or metadata query', async t => {
+  let calls = 0;
+  const fixture = await server(t, mockClient(() => { calls++; throw new Error('must not infer'); }), async () => { calls++; return []; }, () => { throw new AiConnectionUnavailable(); });
+  const response = await fixture.post({ question: 'Document APP.PKG', connectionId: 'db-a' });
+  assert.equal(response.status, 409); assert.match((await response.json()).error, /Reconnect/); assert.equal(calls, 0);
 });

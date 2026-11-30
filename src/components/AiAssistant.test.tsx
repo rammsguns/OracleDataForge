@@ -18,11 +18,11 @@ const caps = { enabled: true, ready: true, model: 'local-model', databaseTools: 
 function setup(t: TestContext) {
   const host = browser.document.createElement('div'); browser.document.body.append(host);
   const root = createRoot(host as unknown as HTMLElement); const opened: string[] = [];
-  const studio = (connection = 'db-a', role = 'Developer') => ({
+  const studio = (connection = 'db-a', role = 'Developer', status = 'connected') => ({
     activeConnId: connection, accessRole: role, session: null, toast: () => {}, setActiveConnId: () => {},
-    connections: [{ id: connection, name: `Database ${connection}`, user: 'APP' }], openSqlWorksheet: (code: string) => opened.push(code),
+    connections: [{ id: connection, name: `Database ${connection}`, user: 'APP', status }], openSqlWorksheet: (code: string) => opened.push(code),
   }) as unknown as ReturnType<typeof useStudio>;
-  const render = (connection = 'db-a', role = 'Developer') => act(async () => root.render(<StudioSnapshot value={studio(connection, role)}><AiAssistant source="PACKAGE demo AS END;" objectName="APP.DEMO" initialAction="document" /></StudioSnapshot>));
+  const render = (connection = 'db-a', role = 'Developer', status = 'connected') => act(async () => root.render(<StudioSnapshot value={studio(connection, role, status)}><AiAssistant source="PACKAGE demo AS END;" objectName="APP.DEMO" initialAction="document" /></StudioSnapshot>));
   const click = async (label: string) => {
     const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label);
     assert.ok(button, `Missing button: ${label}`); await act(async () => button.click());
@@ -143,4 +143,14 @@ test('AI settings retain unsaved fields after an error and are hidden from non-a
   assert.ok(host.querySelector('[role="dialog"]'));
   assert.equal((host.querySelector('[aria-label="Strata API URL"]') as unknown as HTMLInputElement).value, 'http://10.0.0.20:9000/v1');
   assert.match(host.textContent!, /another session/);
+});
+
+test('idle connections require an explicit reconnect before requesting AI evidence', async t => {
+  let chatCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('capabilities')) return Response.json(caps);
+    chatCalls++; throw new Error('must not call chat for an idle connection');
+  });
+  const { host, render, click } = setup(t); await render('db-a', 'Developer', 'idle'); await click('Ask');
+  assert.match(host.textContent!, /Reconnect the selected connection/); assert.equal(chatCalls, 0);
 });

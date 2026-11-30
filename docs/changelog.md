@@ -6,11 +6,12 @@ publish versioned releases yet, so changes are listed by date and pull request.
 
 Dates are the date the change landed on `main`.
 
-## 1.3.1 — 2026-11-29
+## 1.3.1 — 2026-11-30
 
 ### Added
 
 - Administrator AI Settings for local/private LAN Strata URLs, encrypted API keys, model discovery and model selection; changes apply without restarting the backend.
+- AI metadata reads respect disconnected targets and require an explicit reconnect, including when disconnect races session acquisition.
 
 ## 1.3.0 — 2026-11-29
 

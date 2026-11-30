@@ -187,11 +187,12 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
-              <div className="font-mono text-accenthi">1.3.1 — 2026-11-29</div>
+              <div className="font-mono text-accenthi">1.3.1 — 2026-11-30</div>
               <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
                 <li>Configure the Strata API URL, API key, and model from AI Settings.</li>
                 <li>Discover models and save encrypted credentials without restarting DataForge.</li>
                 <li>Support Strata on localhost and private LAN IP addresses.</li>
+                <li>Respect disconnected database targets and require reconnect before AI metadata reads.</li>
               </ul>
               <div className="font-mono text-accenthi">1.3.0 — 2026-11-29</div>
               <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">

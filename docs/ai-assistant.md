@@ -151,3 +151,5 @@ Express/Oracle connections and React editors; no separate PiAgent server, SDK or
 provider is required. PiAgent's two fixed Oracle 19c targets are not imported: the selected
 DataForge connection and its privileges define the target. The old external Harness
 provider wiring is replaced; `DATAFORGE_HARNESS_*` settings no longer enable it.
+
+Database evidence requires a connected target. Reconnect idle connections explicitly; AI requests do not open them. Disconnecting while a request is gathering evidence invalidates subsequent reads, including a session still being acquired.
