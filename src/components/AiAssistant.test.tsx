@@ -225,13 +225,15 @@ test('SQL proposals keep the fixed editor connection when database evidence is d
 
 test('prompt history survives assistant remounts, searches, reuses without sending and separates accounts', async t => {
   let chatCalls = 0;
-  t.mock.method(globalThis, 'fetch', async (url: string) => {
+  const requests: Record<string, unknown>[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
     if (url.endsWith('capabilities')) return Response.json(caps);
     chatCalls++;
+    requests.push(JSON.parse(String(init?.body)));
     return new Response(event('delta', { text: 'PRIVATE ANSWER' }) + event('done', { outcome: 'complete' }));
   });
   const { host, root, studio, click } = setup(t);
-  const renderAccount = (email: string, question = '') => act(async () => root.render(<StudioSnapshot value={{ ...studio(), session: { role: 'Developer', name: email, email, accountsConfigured: true } }}><AiAssistant source="PRIVATE SOURCE" initialAction="document" objectName="APP.PKG" initialQuestion={question} /></StudioSnapshot>));
+  const renderAccount = (email: string, question = '') => act(async () => root.render(<StudioSnapshot value={{ ...studio(), session: { role: 'Developer', name: email, email, accountsConfigured: true } }}><AiAssistant source="PRIVATE SOURCE" initialAction="document" objectName="APP.PKG" initialQuestion={question} viewContext={{ feature: 'object', title: 'Billing editor', capturedAt: '2026-11-30T18:00:00Z', snapshot: 'PRIVATE SNAPSHOT' }} /></StudioSnapshot>));
   const input = async (label: string, value: string) => act(async () => {
     const field = host.querySelector(`[aria-label="${label}"]`)!;
     const prototype = field.tagName === 'TEXTAREA' ? browser.HTMLTextAreaElement.prototype : browser.HTMLInputElement.prototype;
@@ -239,14 +241,19 @@ test('prompt history survives assistant remounts, searches, reuses without sendi
     field.dispatchEvent(new browser.Event('input', { bubbles: true }));
   });
   const question = 'Document billing package\nwith exception behavior';
-  await renderAccount('alice@example.com', question); await click('Ask');
+  await renderAccount('alice@example.com', question);
+  const snapshot = [...host.querySelectorAll('input[type="checkbox"]')].find(box => box.parentElement?.textContent?.includes('Attach this snapshot'))!;
+  await act(async () => (snapshot as unknown as HTMLInputElement).click());
+  await click('Ask');
   assert.equal(chatCalls, 1);
-  assert.doesNotMatch([...Array(localStorage.length)].map((_, i) => localStorage.getItem(localStorage.key(i)!)).join(''), /PRIVATE SOURCE|PRIVATE ANSWER/);
+  assert.equal(requests[0].viewContext, undefined);
+  assert.doesNotMatch([...Array(localStorage.length)].map((_, i) => localStorage.getItem(localStorage.key(i)!)).join(''), /PRIVATE SOURCE|PRIVATE SNAPSHOT|PRIVATE ANSWER/);
   await click('New');
   await act(async () => root.render(null));
   await renderAccount('alice@example.com'); await click('History (1)');
   assert.ok(host.querySelector('[role="dialog"][aria-label="AI prompt history"]'));
   await input('Search AI prompt history', 'unmatched'); assert.match(host.textContent!, /No matching prompts/);
+  await input('Search AI prompt history', 'Billing editor'); assert.match(host.textContent!, /exception behavior/);
   await input('Search AI prompt history', 'APP.PKG'); assert.match(host.textContent!, /exception behavior/);
   await click('Reuse prompt');
   assert.equal(chatCalls, 1); assert.equal(host.querySelector('[role="dialog"]'), null);

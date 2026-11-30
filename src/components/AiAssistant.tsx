@@ -73,7 +73,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
     if (useDatabase && s.accessRole !== 'Analyst' && !targetId) { setError('Select a connection or turn off database evidence for a general question.'); return; }
     if (targetId && target?.status !== 'connected') { setError('Reconnect the selected connection before requesting database evidence, or turn off Database evidence for general help.'); return; }
     if (promptHistoryKey) {
-      const saved = rememberAiPrompt(promptHistoryKey, { question: prompt, action, objectName: object, viewTitle: attachView ? viewContext?.title ?? '' : '' });
+      const saved = rememberAiPrompt(promptHistoryKey, { question: prompt, action, objectName: object, viewTitle: viewContext?.title ?? '' });
       if (!saved.persisted) s.toast('info', 'Prompt history could not be saved to browser storage; kept for this page only.');
     }
     const abort = new AbortController(); controller.current = abort; const requestScope = scope;
