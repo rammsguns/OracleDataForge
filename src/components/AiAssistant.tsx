@@ -116,7 +116,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
   };
   const openFeature = (action: AiIdeAction) => {
     if (!validAiIdeAction(action, s.accessRole)) return;
-    if (!['worksheet', 'history', 'compare', 'migration', 'repository', 'admin'].includes(action.kind) && !proposalConnectionId) { s.toast('error', 'Choose an AI connection before opening this database tool.'); return; }
+    if (!['history', 'compare', 'migration', 'repository', 'admin'].includes(action.kind) && !proposalConnectionId) { s.toast('error', 'Choose an AI connection before opening this database tool.'); return; }
     if (proposalConnectionId && !s.connections.some(c => c.id === proposalConnectionId)) { s.toast('error', 'The original connection no longer exists.'); return; }
     if (action.kind === 'worksheet') { s.openSqlWorksheet('', action.title, proposalConnectionId || undefined); return; }
     if (proposalConnectionId) s.setActiveConnId(proposalConnectionId);

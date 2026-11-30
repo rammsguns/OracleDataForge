@@ -22,9 +22,9 @@ function setup(t: TestContext) {
   t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
     requests.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (url.endsWith('capabilities')) return Response.json({ ready: true, enabled: true, model: 'fixture', databaseTools: true });
-    return new Response(event('delta', { text: 'Review the blocking chain.\n\n```sql\nSELECT 1 FROM dual;\n```' }) + event('ide-action', { kind: 'sessions', title: 'Sessions', payload: '{"instance":2,"sid":32,"serial":456}' }) + event('done', { outcome: 'complete' }));
+    return new Response(event('delta', { text: 'Review the blocking chain.\n\n```sql\nSELECT 1 FROM dual;\n```' }) + event('ide-action', { kind: 'sessions', title: 'Sessions', payload: '{"instance":2,"sid":32,"serial":456}' }) + event('ide-action', { kind: 'worksheet', title: 'Worksheet' }) + event('done', { outcome: 'complete' }));
   });
-  const studio = (id: string) => ({ activeConnId: id, accessRole: 'Developer', session: null, connections: [{ id, name: id, status: 'connected', user: 'APP', host: 'db' }], toast: () => {}, setActiveConnId: (id: string) => opened.push(['connection', id]), openTab: (...args: unknown[]) => opened.push(args) }) as unknown as ReturnType<typeof useStudio>;
+  const studio = (id: string) => ({ activeConnId: id, accessRole: 'Developer', session: null, connections: [{ id, name: id, status: 'connected', user: 'APP', host: 'db' }], toast: () => {}, setActiveConnId: (id: string) => opened.push(['connection', id]), openTab: (...args: unknown[]) => opened.push(args), openSqlWorksheet: (...args: unknown[]) => opened.push(['worksheet', ...args]) }) as unknown as ReturnType<typeof useStudio>;
   function Reader({ sid }: { sid: number }) {
     useAiContext('sessions', () => ({ data: { selected: { instance: 2, sid, serial: 456 }, password: 'must-not-send' }, source: 'SELECT 1 FROM dual' }));
     return <div>Live session {sid}</div>;
@@ -82,7 +82,7 @@ test('AI discussion survives navigating away while the document view unmounts', 
 test('cross-workspace evidence requires an explicit local connection choice', async t => {
   const { host, requests, render, click, opened } = setup(t);
   await render(32, 'db-a', 'compare'); await click('Ask AI');
-  await click('Ask'); await click('Open Sessions'); await click('Open in worksheet');
+  await click('Ask'); await click('Open Sessions'); await click('Open in worksheet'); await click('Open Worksheet');
   assert.deepEqual(opened, []); // No implicit fallback to the globally selected database.
   const database = [...host.querySelectorAll('input[type="checkbox"]')].find(box => box.parentElement?.textContent?.includes('Database evidence')) as unknown as HTMLInputElement;
   await act(async () => database.click());
@@ -96,4 +96,6 @@ test('cross-workspace evidence requires an explicit local connection choice', as
   assert.deepEqual(opened, []); // Choosing evidence does not change the IDE's global connection.
   await click('Open Sessions');
   assert.deepEqual(opened, [['connection', 'db-a'], ['sessions', 'Sessions', '{"instance":2,"sid":32,"serial":456}']]);
+  await click('Open Worksheet');
+  assert.deepEqual(opened.at(-1), ['worksheet', '', 'Worksheet', 'db-a']);
 });
