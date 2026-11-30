@@ -25,7 +25,7 @@ Oracle DataForge is a focused browser IDE for Oracle Database, extracted from th
 - Passphrase-encrypted export and import of saved connections, wallets included (AES-256-GCM, scrypt)
 - Dark/light themes and resizable Explorer
 
-Optional worksheet assistance connects to a separately deployed OracleDBHarness. It is off by default; DataForge includes no model SDK or provider configuration.
+The integrated AI assistant uses only local Strata for Oracle questions, SQL/PLSQL development, tuning, troubleshooting, and downloadable package documentation. Database tools read bounded metadata; generated scripts open in a worksheet for review. See [AI assistant setup](docs/ai-assistant.md).
 
 ## Requirements
 
@@ -175,47 +175,10 @@ The token stays in the local backend. After Oracle compilation succeeds without 
 | [known_limitations.md](docs/known_limitations.md) | Caps, unsupported inputs, and single-instance assumptions |
 | [changelog.md](docs/changelog.md) | What changed, when, and why |
 
-## Optional harness assistance
+## Strata Local AI assistance
 
-Assistance is disabled unless `DATAFORGE_HARNESS_ENABLED=true` is set on the backend.
-Editing, execution and compilation continue independently of the harness.
+Use **AI** in the title bar, **AI Assistant** in a worksheet, or **AI · Explain / Document** in an object editor. The assistant supports general Oracle questions, PL/SQL generation/review/testing, tuning with cached-plan evidence, troubleshooting, and Markdown technical documents.
 
-Issue a scoped integration credential as a harness Administrator with
-`POST /api/v1/admin/integrations` and the body
-`{"name":"dataforge","kind":"dataforge","scopes":["copilot:assist"]}`.
-Store the returned one-time credential only in backend environment configuration:
+Administrators can open **AI Assistant → Settings** to edit the Strata API URL, set an encrypted API key, load available models, and select a model. Changes apply immediately. The default URL is `http://127.0.0.1:8080/v1` on the backend machine; private LAN IPs and other ports are supported. No cloud model provider is supported. The rest of DataForge works without Strata.
 
-```dotenv
-DATAFORGE_HARNESS_ENABLED=true
-DATAFORGE_HARNESS_URL=https://harness.example.com
-DATAFORGE_HARNESS_TOKEN=<integration credential>
-DATAFORGE_INSTANCE_ID=dataforge-production
-```
-
-Use a stable, unique instance ID for each installation. HTTPS is required except on
-loopback. Optional limits are `DATAFORGE_HARNESS_TIMEOUT_MS` (default `60000`) and
-`DATAFORGE_HARNESS_MAX_CONTEXT_BYTES` (default `131072`). Never put the credential
-in browser configuration, URLs or logs. Revoke it in the harness to disconnect.
-
-Open **Assist** in a worksheet, choose an action and review outgoing context before
-sending. The backend forwards the supplied selection (or full buffer when nothing
-is selected), question, complete editor buffer and revision, schema, opaque target
-reference, actor identity and supplied error/plan text. The harness owns provider
-configuration, context policy and request history. Review its retention and provider
-policy before sending source. The current resolver does not expand schema metadata
-or query Oracle for context and leaves the database version unspecified.
-
-Analysts receive explain-only assistance; the server rejects other actions and
-proposal apply checks under their current role. Other roles use the harness's
-advertised actions. Responses stream, cancellation propagates upstream, and proposed
-changes require diff review plus a fresh editor revision/text check before applying.
-Applying changes edits the buffer only. The integration never executes proposals,
-compiles objects, commits transactions, changes connection settings, sends database
-credentials or wallets, or opens another Oracle connection. Selected-text explanation
-does not execute EXPLAIN PLAN.
-
-Known limits: no dedicated integration settings screen; configuration is server-side.
-Hosted providers and proxies beyond the shipped harness nginx are unqualified.
-Agent-run backend and browser checks on Oracle test stand-ins are recorded in the
-[harness compatibility matrix](https://github.com/rammsguns/OracleDBHarness/blob/main/integrations/dataforge/COMPATIBILITY.md);
-they do not establish human pilot or production qualification.
+See [AI assistant setup and limits](docs/ai-assistant.md) for configuration, privacy, roles, package documentation, exports and quality settings.

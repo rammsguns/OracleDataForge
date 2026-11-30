@@ -19,7 +19,6 @@ import { useStudio } from "../state/store";
 import SqlEditor from "./SqlEditor";
 import FontSizeControl from "./FontSizeControl";
 import AssistPanel from "./AssistPanel";
-import { useHarnessEnabled } from "../utils/useHarnessEnabled";
 import ResultsGrid from "./ResultsGrid";
 import ExplainPlan from "./ExplainPlan";
 import { Btn, EmptyState, Spinner } from "./ui";
@@ -28,7 +27,6 @@ import { editableTableOf } from "../utils/resultTable";
 
 export default function SqlWorksheet() {
   const s = useStudio();
-  const harnessEnabled = useHarnessEnabled();
   const [assistOpen, setAssistOpen] = useState(false);
   const [selection, setSelection] = useState({start: 0, end: 0, source: s.sql});
   const [reconnecting, setReconnecting] = useState(false);
@@ -124,7 +122,7 @@ export default function SqlWorksheet() {
           <ListTree size={13} />
           Explain
         </Btn>
-        {harnessEnabled && <Btn variant="outline" onClick={() => setAssistOpen(open => !open)}>Assist</Btn>}
+        <Btn variant="outline" onClick={() => setAssistOpen(open => !open)}>AI Assistant</Btn>
         <Btn variant="outline" onClick={s.doFormat} title="Format SQL (Ctrl+Shift+F)">
           <AlignLeft size={13} />
           Format
@@ -187,7 +185,7 @@ export default function SqlWorksheet() {
       {assistOpen && <AssistPanel key={`${s.activeTabId}:${s.activeConnId}:${JSON.stringify(s.session)}`} text={s.sql}
         selection={selection.source === s.sql ? s.sql.slice(selection.start, selection.end) : ""}
         connectionId={s.activeConnId} schema={activeConnection?.user.toUpperCase() ?? ""}
-        editorId={s.activeTabId} onApply={s.setSql} />}
+        editorId={s.activeTabId} onApply={s.setSql} errorText={s.result?.error?.message} planText={s.plan ? JSON.stringify(s.plan) : ""} />}
       {/* editor */}
       <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden">
         <div hidden={expanded} style={{ height: `${editorPct}%` }} className="min-h-24 min-w-0 shrink-0 overflow-hidden">

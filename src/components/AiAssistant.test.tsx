@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import test, { after, type TestContext } from 'node:test';
+import { Window } from 'happy-dom';
+import { act } from 'react';
+const browser = new Window({ url: 'http://localhost' });
+for (const name of ['window', 'document', 'navigator', 'HTMLElement', 'Event', 'MouseEvent', 'KeyboardEvent', 'localStorage'] as const) {
+  Object.defineProperty(globalThis, name, { value: name === 'window' ? browser : browser[name], configurable: true });
+}
+Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+const { createRoot } = await import('react-dom/client');
+const { StudioSnapshot, useStudio } = await import('../state/store');
+const { default: AiAssistant } = await import('./AiAssistant');
+const { default: AiMarkdown } = await import('./AiMarkdown');
+after(async () => { await browser.happyDOM.close(); });
+const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+const caps = { enabled: true, ready: true, model: 'local-model', databaseTools: true, detail: 'ready' };
+
+function setup(t: TestContext) {
+  const host = browser.document.createElement('div'); browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement); const opened: string[] = [];
+  const studio = (connection = 'db-a', role = 'Developer') => ({
+    activeConnId: connection, accessRole: role, session: null, toast: () => {}, setActiveConnId: () => {},
+    connections: [{ id: connection, name: `Database ${connection}`, user: 'APP' }], openSqlWorksheet: (code: string) => opened.push(code),
+  }) as unknown as ReturnType<typeof useStudio>;
+  const render = (connection = 'db-a', role = 'Developer') => act(async () => root.render(<StudioSnapshot value={studio(connection, role)}><AiAssistant source="PACKAGE demo AS END;" objectName="APP.DEMO" initialAction="document" /></StudioSnapshot>));
+  const click = async (label: string) => {
+    const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label);
+    assert.ok(button, `Missing button: ${label}`); await act(async () => button.click());
+  };
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  return { host, root, studio, render, click, opened };
+}
+
+test('AI document workflow attaches source, displays evidence and opens proposed code without execution', async t => {
+  const requests: { url: string; body?: Record<string, unknown> }[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    requests.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (url.endsWith('capabilities')) return Response.json(caps);
+    assert.equal(url, '/api/ai/chat');
+    return new Response(event('start', { model: 'local-model' }) + event('delta', { text: '# Demo package\n\n```sql\nSELECT 1 FROM dual;\n```' }) + event('evidence', { name: 'object_source', content: '{"rows":[]}' }) + event('done', { outcome: 'complete' }));
+  });
+  const { host, render, click, opened } = setup(t); await render(); await click('Ask');
+  const sent = requests.find(item => item.body)?.body;
+  assert.equal(sent?.connectionId, 'db-a'); assert.equal(sent?.action, 'document'); assert.equal(sent?.source, 'PACKAGE demo AS END;');
+  assert.match(host.textContent!, /Demo package/); assert.match(host.textContent!, /Database evidence · 1 reads/);
+  assert.ok([...host.querySelectorAll('button')].some(button => button.textContent === 'Save .md'));
+  assert.deepEqual(opened, []); await click('Open in worksheet'); assert.deepEqual(opened, ['SELECT 1 FROM dual;']);
+  assert.equal(requests.filter(item => !['/api/ai/capabilities', '/api/ai/chat'].includes(item.url)).length, 0);
+});
+
+test('changing target aborts inference and clears the previous database answer', async t => {
+  let requestSignal: AbortSignal | undefined;
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.endsWith('capabilities')) return Response.json(caps);
+    requestSignal = init?.signal ?? undefined;
+    return new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode(event('delta', { text: 'Old database answer' })));
+      requestSignal!.addEventListener('abort', () => controller.error(new Error('aborted')), { once: true });
+    } }));
+  });
+  const { host, render, click } = setup(t); await render();
+  // The request keeps streaming; do not await the async click handler's whole network turn.
+  const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === 'Ask')!;
+  await act(async () => { button.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  assert.match(host.textContent!, /Old database answer/);
+  await render('db-b'); assert.equal(requestSignal?.aborted, true); assert.doesNotMatch(host.textContent!, /Old database answer/);
+  assert.ok([...host.querySelectorAll('button')].some(item => item.textContent === 'Ask'));
+  void click;
+});
+
+test('Analyst questions omit database targets and have no worksheet action', async t => {
+  let sent: Record<string, unknown> | undefined;
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.endsWith('capabilities')) return Response.json({ ...caps, databaseTools: false });
+    sent = JSON.parse(String(init?.body));
+    return new Response(event('delta', { text: '```sql\nSELECT 1 FROM dual;\n```' }) + event('done', { outcome: 'complete' }));
+  });
+  const { host, render, click } = setup(t); await render('db-a', 'Analyst'); await click('Ask');
+  assert.equal(sent?.connectionId, ''); assert.equal(host.querySelector('[aria-label="AI connection"]'), null);
+  assert.ok(![...host.querySelectorAll('button')].some(item => item.textContent === 'Open in worksheet'));
+});
+
+test('generated Markdown renders hostile HTML as inert text', async t => {
+  const { root, host } = setup(t);
+  await act(async () => root.render(<AiMarkdown text={'<script>window.secret=1</script>\n<img src=x onerror=alert(1)>\n\n```sql\nDROP TABLE demo;\n```'} />));
+  assert.equal(host.querySelector('script'), null); assert.equal(host.querySelector('img'), null);
+  assert.match(host.textContent!, /<script>/);
+});
+
+test('Administrator settings edit URL/key, load models and apply a selected model without a restart', async t => {
+  const settings = { baseUrl: 'http://127.0.0.1:8080/v1', model: '', revision: 'revision-1', apiKeyConfigured: true, apiKeySource: 'saved', canStoreApiKey: true };
+  const writes: { url: string; method?: string; body: Record<string, unknown> }[] = [];
+  let statuses = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.endsWith('capabilities')) { statuses++; return Response.json({ ...caps, ready: false }); }
+    if (!init?.method) return Response.json(settings);
+    const body = JSON.parse(String(init.body)); writes.push({ url, method: init.method, body });
+    if (url.endsWith('/models')) return Response.json({ models: ['qwen-local', 'coder-local'], detail: 'Connected to Strata.' });
+    return Response.json({ ...settings, baseUrl: body.baseUrl, model: body.model, revision: 'revision-2' });
+  });
+  const { host, render, click } = setup(t); await render('db-a', 'Administrator'); await click('Settings');
+  const input = async (label: string, value: string) => act(async () => {
+    const field = host.querySelector(`[aria-label="${label}"]`)!;
+    Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new browser.Event('input', { bubbles: true }));
+  });
+  const select = async (label: string, value: string) => act(async () => {
+    const field = host.querySelector(`[aria-label="${label}"]`)! as unknown as HTMLSelectElement;
+    field.value = value; field.dispatchEvent(new browser.Event('change', { bubbles: true }) as unknown as Event);
+  });
+  assert.ok(host.querySelector('[role="dialog"][aria-label="AI Settings"]'));
+  assert.equal(host.querySelector('[aria-label="Strata API key"]'), null);
+  await input('Strata API URL', 'http://192.168.1.20:9000/v1');
+  await select('API key action', 'replace');
+  assert.equal(host.querySelector('[aria-label="Strata API key"]')?.getAttribute('type'), 'password');
+  await input('Strata API key', 'test-only-ui-key');
+  await click('Test / Load models');
+  assert.equal(writes.length, 1); assert.equal(writes[0].url, '/api/ai/settings/models');
+  assert.equal(writes[0].body.baseUrl, 'http://192.168.1.20:9000/v1'); assert.equal(writes[0].body.apiKey, 'test-only-ui-key');
+  assert.ok(host.querySelector('[aria-label="Strata model"]')?.textContent?.includes('coder-local'));
+  await select('Strata model', 'coder-local'); await click('Save settings');
+  assert.equal(writes[1].method, 'PUT'); assert.equal(writes[1].body.model, 'coder-local');
+  assert.equal(writes[1].body.revision, 'revision-1'); assert.equal(writes[1].body.apiKeyAction, 'replace');
+  assert.equal(host.querySelector('[role="dialog"]'), null); assert.equal(statuses, 2);
+});
+
+test('AI settings retain unsaved fields after an error and are hidden from non-administrators', async t => {
+  const settings = { baseUrl: 'http://127.0.0.1:8080/v1', model: 'current-model', revision: 'revision-1', apiKeyConfigured: true, apiKeySource: 'environment', canStoreApiKey: true };
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.endsWith('capabilities')) return Response.json(caps);
+    if (init?.method === 'PUT') return Response.json({ error: 'AI settings changed in another session.' }, { status: 409 });
+    return Response.json(settings);
+  });
+  const { host, render, click } = setup(t);
+  for (const role of ['Developer', 'Viewer', 'Analyst']) { await render('db-a', role); assert.ok(!host.querySelector('[aria-label="AI Settings"]')); }
+  await render('db-a', 'Administrator'); await click('Settings');
+  await act(async () => {
+    const field = host.querySelector('[aria-label="Strata API URL"]')!;
+    Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')!.set!.call(field, 'http://10.0.0.20:9000/v1');
+    field.dispatchEvent(new browser.Event('input', { bubbles: true }));
+  });
+  await click('Save settings');
+  assert.ok(host.querySelector('[role="dialog"]'));
+  assert.equal((host.querySelector('[aria-label="Strata API URL"]') as unknown as HTMLInputElement).value, 'http://10.0.0.20:9000/v1');
+  assert.match(host.textContent!, /another session/);
+});

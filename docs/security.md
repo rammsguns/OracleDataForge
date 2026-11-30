@@ -503,3 +503,9 @@ filing publicly.
 - [known_limitations.md](known_limitations.md) — non-security constraints
 - [security-review-2026-09-02.md](security-review-2026-09-02.md) — findings from the 2026-09-02 code review, with fixes
 - [deployment.md](deployment.md) — LAN startup requirements
+
+## Local AI boundary
+
+The native assistant sends questions, explicitly attached editor snapshots and bounded dictionary/performance evidence to the configured local/private LAN Strata service. Administrator-only AI Settings accepts loopback or private IP literals and a /v1 path, with redirects and cloud endpoints disallowed. API keys entered in Settings are encrypted at rest with DATAFORGE_ENCRYPTION_KEY; environment key files remain available as defaults. Stored keys are excluded from settings responses and exports. Source and answers may contain sensitive business logic; local Strata logging/retention is separately configured.
+
+AI tools use a fixed query catalog with bind variables and bounded fetches. They do not execute model SQL or access arbitrary application rows. Administrator, Developer and Viewer roles can read metadata already reachable through their worksheets; Analyst requests cannot attach a database target. Scripts are explicit proposals opened in a new worksheet, where existing execution guards apply. See [AI assistant](ai-assistant.md) for limits and data flow.

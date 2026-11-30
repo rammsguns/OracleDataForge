@@ -1,4 +1,4 @@
-import { Info, Keyboard, Moon, PanelLeft, ShieldCheck, Sun } from "lucide-react";
+import { Bot, Info, Keyboard, Moon, PanelLeft, ShieldCheck, Sun } from "lucide-react";
 import { useState } from "react";
 import { schemaOf, useStudio } from "../state/store";
 import { api } from "../utils/api";
@@ -126,6 +126,7 @@ export function TitleBar() {
       )}
 
       <div className="ml-auto flex items-center gap-1">
+        <Btn onClick={() => s.openTab("ai", "AI Assistant")} title="Open Strata Local AI Assistant"><Bot size={14} /> AI</Btn>
         <button
           type="button"
           onClick={() => setAboutOpen(true)}
@@ -186,6 +187,18 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.3.1 — 2026-11-29</div>
+              <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
+                <li>Configure the Strata API URL, API key, and model from AI Settings.</li>
+                <li>Discover models and save encrypted credentials without restarting DataForge.</li>
+                <li>Support Strata on localhost and private LAN IP addresses.</li>
+              </ul>
+              <div className="font-mono text-accenthi">1.3.0 — 2026-11-29</div>
+              <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
+                <li>Add a Strata Local AI workspace with conversation history, database evidence, and Markdown exports.</li>
+                <li>Explain, write, review, test, and document SQL and PL/SQL directly from worksheets and object editors.</li>
+                <li>Investigate tuning and failed jobs with bounded metadata tools and cached plans; open generated scripts for review.</li>
+              </ul>
               <div className="font-mono text-accenthi">1.2.4 — 2026-11-29</div>
               <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
                 <li>Browse other users' schemas with the connection tree's familiar object categories.</li>

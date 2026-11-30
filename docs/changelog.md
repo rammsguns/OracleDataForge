@@ -6,6 +6,20 @@ publish versioned releases yet, so changes are listed by date and pull request.
 
 Dates are the date the change landed on `main`.
 
+## 1.3.1 — 2026-11-29
+
+### Added
+
+- Administrator AI Settings for local/private LAN Strata URLs, encrypted API keys, model discovery and model selection; changes apply without restarting the backend.
+
+## 1.3.0 — 2026-11-29
+
+### Added
+
+- Native Strata Local AI workspace and worksheet/object-editor assistance for SQL, PL/SQL, tuning, troubleshooting, testing and package documentation.
+- Bounded read-only evidence tools, cached-plan analysis, streaming conversation history, explicit script proposals and Markdown exports.
+- Local-only provider configuration, cancellation, serialized inference, role enforcement and setup documentation.
+
 ## Unreleased
 
 ### Fixed

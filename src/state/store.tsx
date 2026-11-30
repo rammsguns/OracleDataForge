@@ -124,7 +124,7 @@ interface Store {
 
   /** place generated or restored SQL into the active worksheet without executing it */
   insertSql: (sql: string) => void;
-  openSqlWorksheet: (sql: string, title: string) => void;
+  openSqlWorksheet: (sql: string, title: string, connectionId?: string) => void;
 
   toasts: Toast[];
   toast: (kind: Toast["kind"], text: string) => void;
@@ -529,7 +529,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const openTab = useCallback((kind: TabKind, title: string, payload?: string) => {
     const fullAccess = accessRole === "Administrator" || accessRole === "Developer";
     const viewerTabs: TabKind[] = ["worksheet", "data", "object", "history", "deps", "versions"];
-    const allowed = fullAccess || (accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
+    const allowed = kind === "ai" || fullAccess || (accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
     if (!allowed) {
       toast("warning", accessRole === "Analyst" ? "Analyst access is limited to table data" : "Your role does not have access to this feature");
       return;
@@ -909,13 +909,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       });
   }, [toast, setConnStatus, reportConnectionError, captureConnectionStatus, setPlanFor]);
 
-  const openSqlWorksheet = useCallback((nextSql: string, title: string) => {
+  const openSqlWorksheet = useCallback((nextSql: string, title: string, targetConnectionId?: string) => {
     if (!["Administrator", "Developer", "Viewer"].includes(accessRole)) {
       throw new Error("Your role does not have access to worksheets.");
     }
     const id = `t${tabSeq++}`;
     setWorksheetSql((previous) => ({ ...previous, [id]: nextSql }));
-    setTabs((previous) => [...previous, { id, kind: "worksheet", title, connectionId: connectionSelection.current.connectionId }]);
+    setTabs((previous) => [...previous, { id, kind: "worksheet", title, connectionId: targetConnectionId ?? connectionSelection.current.connectionId }]);
     setActiveTabId(id);
   }, [accessRole]);
 
