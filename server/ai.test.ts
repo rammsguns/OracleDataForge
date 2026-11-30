@@ -102,6 +102,27 @@ test('missing or invalid provider usage stays unknown instead of counting stream
   assert.equal(metrics.totalTokens, undefined); assert.equal(metrics.tokensPerSecond, undefined);
 });
 
+test('request setup failures and cancellation publish final partial timing before headers arrive', async () => {
+  for (const cancel of [false, true]) {
+    let started!: () => void, fail!: () => void;
+    const waiting = new Promise<void>(resolve => { started = resolve; });
+    const client = mockClient((_body, init) => new Promise<Response>((_resolve, reject) => {
+      fail = () => reject(new Error('setup failed'));
+      init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+      started();
+    }));
+    const abort = new AbortController();
+    const updates: { elapsedMs: number; firstTokenMs?: number; outputTokens?: number }[] = [];
+    const request = client.complete('model', [], [], abort.signal, () => {}, value => updates.push(value));
+    const rejected = assert.rejects(request, /setup failed|cancelled/);
+    await waiting; await new Promise(resolve => setTimeout(resolve, 25));
+    if (cancel) abort.abort(new Error('cancelled')); else fail();
+    await rejected;
+    assert.ok(updates.length >= 2); assert.ok(updates.at(-1)!.elapsedMs >= 20);
+    assert.equal(updates.at(-1)!.firstTokenMs, undefined); assert.equal(updates.at(-1)!.outputTokens, undefined);
+  }
+});
+
 test('buffered responses keep token usage but do not invent an observed generation rate', async () => {
   const client = mockClient(() => new Response(new ReadableStream({ async start(controller) {
     controller.enqueue(new TextEncoder().encode(packet({ content: 'Answer' }, 'stop')));

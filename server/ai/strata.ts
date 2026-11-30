@@ -110,75 +110,77 @@ export class StrataClient {
         if (force || now - lastPublished >= 250) { lastPublished = now; onMetrics?.({ ...metrics }); }
       };
       publish(true);
-      const response = await this.request("/chat/completions", signal, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true }, temperature: 0.15, max_tokens: this.config.maxTokens,
-          reasoning_effort: "low", ...(tools.length ? { tools, tool_choice: "auto", parallel_tool_calls: false } : {}) }),
-      });
-      if (!response.body) throw new Error("Strata returned no response stream.");
-      const reader = response.body.getReader(); const decoder = new TextDecoder();
-      let pending = "", text = "", bytes = 0, finished = false, limited = false;
-      const calls = new Map<number, ToolCall>();
-      const consume = (block: string) => {
-        const data = block.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
-        if (!data) return;
-        if (data === "[DONE]") { finished = true; return; }
-        const payload = JSON.parse(data);
-        if (payload.error) throw new Error("Strata could not complete this request.");
-        // Usage can arrive after finish_reason, in an event with no choices.
-        const assign = (field: keyof AiCompletionMetrics, value: unknown, integer = false) => {
-          const number = metricNumber(value, integer);
-          if (number !== undefined) Object.assign(metrics, { [field]: number });
-        };
-        assign('promptTokens', payload.usage?.prompt_tokens, true);
-        assign('outputTokens', payload.usage?.completion_tokens, true);
-        assign('totalTokens', payload.usage?.total_tokens, true);
-        assign('cachedTokens', payload.usage?.prompt_tokens_details?.cached_tokens, true);
-        assign('reasoningTokens', payload.usage?.completion_tokens_details?.reasoning_tokens, true);
-        assign('promptMs', payload.timings?.prompt_ms);
-        assign('decodeMs', payload.timings?.predicted_ms);
-        assign('promptTokensPerSecond', payload.timings?.prompt_per_second);
-        const speed = metricNumber(payload.timings?.predicted_per_second);
-        if (speed !== undefined) { metrics.tokensPerSecond = speed; metrics.speedSource = 'server'; }
-        else if (metrics.speedSource !== 'server' && metrics.outputTokens !== undefined && metrics.decodeMs && metrics.decodeMs > 0) {
-          metrics.tokensPerSecond = metrics.outputTokens / (metrics.decodeMs / 1000); metrics.speedSource = 'server';
-        }
-        if (payload.usage && metricNumber(payload.usage.total_tokens, true) === undefined && metrics.promptTokens !== undefined && metrics.outputTokens !== undefined) metrics.totalTokens = metrics.promptTokens + metrics.outputTokens;
-        publish();
-        const choice = payload.choices?.[0]; if (!choice) return;
-        if (choice.finish_reason) { finished = true; limited = choice.finish_reason === "length"; }
-        const chunk = choice.delta;
-        if (chunk?.content || chunk?.reasoning_content || chunk?.reasoning || chunk?.tool_calls?.length) {
-          lastTokenAt = performance.now(); firstTokenAt ??= lastTokenAt; generationEvents++;
-        }
-        if (typeof chunk?.content === "string") { text += chunk.content; delta(chunk.content); }
-        for (const part of chunk?.tool_calls ?? []) {
-          if (!Number.isInteger(part.index) || part.index < 0 || part.index > 15) throw new Error("Invalid Strata tool response.");
-          const call = calls.get(part.index) ?? { id: "", type: "function" as const, function: { name: "", arguments: "" } };
-          if (part.id) call.id = part.id;
-          if (typeof part.function?.name === "string") call.function.name += part.function.name;
-          if (typeof part.function?.arguments === "string") call.function.arguments += part.function.arguments;
-          calls.set(part.index, call);
-        }
-      };
       try {
-        while (true) {
-          const { done, value } = await reader.read(); if (done) break;
-          bytes += value.byteLength;
-          if (bytes > 2 * 1024 * 1024) throw new Error("Strata response exceeded the response limit.");
-          pending += decoder.decode(value, { stream: true });
-          let boundary: RegExpExecArray | null;
-          while ((boundary = /\r?\n\r?\n/.exec(pending))) {
-            consume(pending.slice(0, boundary.index)); pending = pending.slice(boundary.index + boundary[0].length);
+        const response = await this.request("/chat/completions", signal, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true }, temperature: 0.15, max_tokens: this.config.maxTokens,
+            reasoning_effort: "low", ...(tools.length ? { tools, tool_choice: "auto", parallel_tool_calls: false } : {}) }),
+        });
+        if (!response.body) throw new Error("Strata returned no response stream.");
+        const reader = response.body.getReader(); const decoder = new TextDecoder();
+        let pending = "", text = "", bytes = 0, finished = false, limited = false;
+        const calls = new Map<number, ToolCall>();
+        const consume = (block: string) => {
+          const data = block.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
+          if (!data) return;
+          if (data === "[DONE]") { finished = true; return; }
+          const payload = JSON.parse(data);
+          if (payload.error) throw new Error("Strata could not complete this request.");
+          // Usage can arrive after finish_reason, in an event with no choices.
+          const assign = (field: keyof AiCompletionMetrics, value: unknown, integer = false) => {
+            const number = metricNumber(value, integer);
+            if (number !== undefined) Object.assign(metrics, { [field]: number });
+          };
+          assign('promptTokens', payload.usage?.prompt_tokens, true);
+          assign('outputTokens', payload.usage?.completion_tokens, true);
+          assign('totalTokens', payload.usage?.total_tokens, true);
+          assign('cachedTokens', payload.usage?.prompt_tokens_details?.cached_tokens, true);
+          assign('reasoningTokens', payload.usage?.completion_tokens_details?.reasoning_tokens, true);
+          assign('promptMs', payload.timings?.prompt_ms);
+          assign('decodeMs', payload.timings?.predicted_ms);
+          assign('promptTokensPerSecond', payload.timings?.prompt_per_second);
+          const speed = metricNumber(payload.timings?.predicted_per_second);
+          if (speed !== undefined) { metrics.tokensPerSecond = speed; metrics.speedSource = 'server'; }
+          else if (metrics.speedSource !== 'server' && metrics.outputTokens !== undefined && metrics.decodeMs && metrics.decodeMs > 0) {
+            metrics.tokensPerSecond = metrics.outputTokens / (metrics.decodeMs / 1000); metrics.speedSource = 'server';
           }
-        }
-        pending += decoder.decode(); if (pending.trim()) consume(pending);
-        if (!finished) throw new Error("Strata stream ended before completion. The displayed answer is incomplete.");
-        if ([...calls.values()].some(call => !call.id || !call.function.name)) throw new Error("Strata returned an incomplete tool call.");
-        if (!text.trim() && !calls.size) throw new Error("Strata returned no answer. Try a narrower question.");
-        publish(true);
-        return { message: { role: "assistant", content: text || null, ...(calls.size ? { tool_calls: [...calls.values()] } : {}) }, limited, metrics: { ...metrics } };
-      } finally { publish(true); await reader.cancel().catch(() => {}); reader.releaseLock(); }
+          if (payload.usage && metricNumber(payload.usage.total_tokens, true) === undefined && metrics.promptTokens !== undefined && metrics.outputTokens !== undefined) metrics.totalTokens = metrics.promptTokens + metrics.outputTokens;
+          publish();
+          const choice = payload.choices?.[0]; if (!choice) return;
+          if (choice.finish_reason) { finished = true; limited = choice.finish_reason === "length"; }
+          const chunk = choice.delta;
+          if (chunk?.content || chunk?.reasoning_content || chunk?.reasoning || chunk?.tool_calls?.length) {
+            lastTokenAt = performance.now(); firstTokenAt ??= lastTokenAt; generationEvents++;
+          }
+          if (typeof chunk?.content === "string") { text += chunk.content; delta(chunk.content); }
+          for (const part of chunk?.tool_calls ?? []) {
+            if (!Number.isInteger(part.index) || part.index < 0 || part.index > 15) throw new Error("Invalid Strata tool response.");
+            const call = calls.get(part.index) ?? { id: "", type: "function" as const, function: { name: "", arguments: "" } };
+            if (part.id) call.id = part.id;
+            if (typeof part.function?.name === "string") call.function.name += part.function.name;
+            if (typeof part.function?.arguments === "string") call.function.arguments += part.function.arguments;
+            calls.set(part.index, call);
+          }
+        };
+        try {
+          while (true) {
+            const { done, value } = await reader.read(); if (done) break;
+            bytes += value.byteLength;
+            if (bytes > 2 * 1024 * 1024) throw new Error("Strata response exceeded the response limit.");
+            pending += decoder.decode(value, { stream: true });
+            let boundary: RegExpExecArray | null;
+            while ((boundary = /\r?\n\r?\n/.exec(pending))) {
+              consume(pending.slice(0, boundary.index)); pending = pending.slice(boundary.index + boundary[0].length);
+            }
+          }
+          pending += decoder.decode(); if (pending.trim()) consume(pending);
+          if (!finished) throw new Error("Strata stream ended before completion. The displayed answer is incomplete.");
+          if ([...calls.values()].some(call => !call.id || !call.function.name)) throw new Error("Strata returned an incomplete tool call.");
+          if (!text.trim() && !calls.size) throw new Error("Strata returned no answer. Try a narrower question.");
+          publish(true);
+          return { message: { role: "assistant", content: text || null, ...(calls.size ? { tool_calls: [...calls.values()] } : {}) }, limited, metrics: { ...metrics } };
+        } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+      } finally { publish(true); }
     });
   }
 }
