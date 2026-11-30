@@ -53,7 +53,7 @@ export const AI_VIEW_LIMIT = 24000;
 export function aiSnapshot(data: unknown, limit = AI_VIEW_LIMIT): string {
   const seen = new WeakSet<object>();
   const text = JSON.stringify(data, (key, value: unknown) => {
-    if (/password|secret|api.?key|authorization|wallet|token/i.test(key)) return '[omitted]';
+    if (/password|passwd|secret|api.?key|private.?key|client.?key|signing.?key|encryption.?key|credential|authorization|wallet|token|passphrase|cookie/i.test(key)) return '[omitted]';
     if (typeof value === 'object' && value !== null) {
       if (seen.has(value)) return '[repeated reference]';
       seen.add(value);

@@ -19,8 +19,8 @@ test('every database workspace feature has AI metadata and role-safe navigation'
 });
 
 test('view snapshots redact secret fields, preserve valid JSON and mark all clipping', () => {
-  const data = { selection: { sid: 12, serial: 34 }, password: 'private-password', apiKey: 'private-key', nested: { walletPassword: 'wallet-secret', accessToken: 'access-private', refreshToken: 'refresh-private', sessionToken: 'session-private', ID_TOKEN: 'id-private' }, details: 'é"\\\n'.repeat(20000) };
-  assert.doesNotMatch(aiSnapshot({ nested: data.nested }), /access-private|refresh-private|session-private|id-private|wallet-secret/);
+  const data = { selection: { sid: 12, serial: 34 }, password: 'private-password', apiKey: 'private-key', nested: { walletPassword: 'wallet-secret', accessToken: 'access-private', refreshToken: 'refresh-private', sessionToken: 'session-private', ID_TOKEN: 'id-private', privateKey: 'pem-private', credential: { value: 'credential-private' }, client_key: 'client-private', signingKey: 'signing-private', encryptionKey: 'encryption-private', passphrase: 'passphrase-private' }, details: 'é"\\\n'.repeat(20000) };
+  assert.doesNotMatch(aiSnapshot({ nested: data.nested }), /access-private|refresh-private|session-private|id-private|wallet-secret|pem-private|credential-private|client-private|signing-private|encryption-private|passphrase-private/);
   const snapshot = aiSnapshot(data, 2000);
   assert.ok(snapshot.length <= 2000); assert.equal(JSON.parse(snapshot).truncated, true);
   assert.doesNotMatch(snapshot, /private-password|private-key|wallet-secret/);

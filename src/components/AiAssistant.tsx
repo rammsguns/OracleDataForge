@@ -109,12 +109,14 @@ export default function AiAssistant({ compact = false, source = '', objectName =
     setTurns(previous => previous.map(turn => turn.state === 'streaming' ? { ...turn, state: 'cancelled' } : turn));
   };
   const openCode = s.accessRole === 'Analyst' ? undefined : (code: string) => {
+    if (connectionId === '' && !proposalConnectionId) { s.toast('error', 'Choose an AI connection before opening a SQL proposal.'); return; }
     // Generated code enters a fresh worksheet and keeps its ordinary execution guards.
     s.openSqlWorksheet(code, 'AI proposal', proposalConnectionId || undefined);
     s.toast('info', 'AI proposal opened in a new worksheet. Review before running.');
   };
   const openFeature = (action: AiIdeAction) => {
     if (!validAiIdeAction(action, s.accessRole)) return;
+    if (!['worksheet', 'history', 'compare', 'migration', 'repository', 'admin'].includes(action.kind) && !proposalConnectionId) { s.toast('error', 'Choose an AI connection before opening this database tool.'); return; }
     if (proposalConnectionId && !s.connections.some(c => c.id === proposalConnectionId)) { s.toast('error', 'The original connection no longer exists.'); return; }
     if (action.kind === 'worksheet') { s.openSqlWorksheet('', action.title, proposalConnectionId || undefined); return; }
     if (proposalConnectionId) s.setActiveConnId(proposalConnectionId);
@@ -135,8 +137,8 @@ export default function AiAssistant({ compact = false, source = '', objectName =
     {!caps?.ready && <div className="p-3 bg-panel2 text-[12px] border-b border-bdrsoft" role="status">{caps?.detail ?? 'Checking local Strata…'}<p className="text-mute mt-1">{s.accessRole === 'Administrator' ? 'Open Settings to configure the Strata API URL, API key and model.' : 'Ask a workspace administrator to check AI Settings.'}</p></div>}
     <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-bdrsoft text-[11px] shrink-0">
       <label className="flex gap-1.5 items-center"><input type="checkbox" checked={useDatabase && s.accessRole !== 'Analyst'} disabled={busy || s.accessRole === 'Analyst'} onChange={e => setUseDatabase(e.target.checked)} />Database evidence</label>
-      {useDatabase && s.accessRole !== 'Analyst' && <select aria-label="AI connection" className="bg-panel2 rounded border border-bdr px-2 py-1 max-w-60" value={proposalConnectionId} disabled={busy || !!connectionId} onChange={e => connectionId === '' ? setChosenConnectionId(e.target.value) : s.setActiveConnId(e.target.value)}><option value="">Select connection</option>{s.connections.map(connection => <option key={connection.id} value={connection.id}>{connection.name}</option>)}</select>}
-      <span className="text-mute">{s.accessRole === 'Analyst' ? 'General questions and supplied text · no database tools' : 'Metadata and source reads · scripts open for review'}</span>
+      {(useDatabase || connectionId === '') && s.accessRole !== 'Analyst' && <select aria-label="AI connection" className="bg-panel2 rounded border border-bdr px-2 py-1 max-w-60" value={proposalConnectionId} disabled={busy || !!connectionId} onChange={e => connectionId === '' ? setChosenConnectionId(e.target.value) : s.setActiveConnId(e.target.value)}><option value="">Select connection</option>{s.connections.map(connection => <option key={connection.id} value={connection.id}>{connection.name}</option>)}</select>}
+      <span className="text-mute">{s.accessRole === 'Analyst' ? 'General questions and supplied text · no database tools' : connectionId === '' ? 'Choose a connection for IDE proposals · Database evidence controls fresh reads' : 'Metadata and source reads · scripts open for review'}</span>
     </div>
     {viewContext && <details className="shrink-0 border-b border-bdrsoft px-3 py-2 text-[11px]">
       <summary className="cursor-pointer text-accenthi">View context · {viewContext.title}</summary>
