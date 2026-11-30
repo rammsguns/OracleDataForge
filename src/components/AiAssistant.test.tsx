@@ -87,6 +87,48 @@ test('generated Markdown renders hostile HTML as inert text', async t => {
   assert.match(host.textContent!, /<script>/);
 });
 
+test('Strata details show generation speed, exact context usage and totals across tool rounds', async t => {
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('capabilities')) return Response.json({ ...caps, contextWindowTokens: 32768, limits: { maxOutputTokens: 8000, contextBudgetChars: 96000, timeoutMs: 600000 } });
+    return new Response(event('delta', { text: 'Answer' }) + event('metrics', {
+      model: 'local-model', contextWindowTokens: 32768, contextBudgetChars: 96000, maxOutputTokens: 8000, elapsedMs: 4321, toolCalls: 1, prunedHistoryMessages: 2,
+      rounds: [
+        { round: 1, contextChars: 12000, queueMs: 100, elapsedMs: 1000, complete: true, promptTokens: 2000, outputTokens: 100, cachedTokens: 0 },
+        { round: 2, contextChars: 16000, queueMs: 200, elapsedMs: 3000, complete: true, promptTokens: 4000, outputTokens: 200, cachedTokens: 2000, firstTokenMs: 500, tokensPerSecond: 80, speedSource: 'server' },
+      ],
+    }) + event('done', { outcome: 'complete' }));
+  });
+  const { host, render, click } = setup(t); await render(); await click('Ask');
+  const details = host.querySelector('[aria-label="Strata statistics"]')!;
+  assert.ok(details); assert.match(details.textContent!, /80\.0 tokens\/s/); assert.match(details.textContent!, /4\.32 s elapsed/);
+  assert.match(details.textContent!, /6,000 prompt \/ 300 output \/ 2,000 cached/);
+  assert.match(details.textContent!, /2\/2 rounds report prompt/); assert.match(details.textContent!, /0\.50 s/);
+  assert.equal(details.querySelector('[aria-label="Model context usage"]')?.getAttribute('value'), '4200');
+  assert.equal(details.querySelector('[aria-label="Model context usage"]')?.getAttribute('max'), '32768');
+  assert.equal(details.querySelector('[aria-label="Request character budget usage"]')?.getAttribute('value'), '16000');
+  assert.match(host.textContent!, /Context: 32,768 tokens/);
+});
+
+test('Strata details label unavailable token data and retain partial statistics after cancellation', async t => {
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.endsWith('capabilities')) return Response.json(caps);
+    return new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode(event('metrics', { contextWindowTokens: 32768, contextBudgetChars: 96000, maxOutputTokens: 8000, elapsedMs: 1000, toolCalls: 0, prunedHistoryMessages: 0,
+        rounds: [{ round: 1, contextChars: 3000, promptTokens: 1000, complete: false }] })));
+      init!.signal!.addEventListener('abort', () => controller.error(new Error('aborted')), { once: true });
+    } }));
+  });
+  const { host, render, click } = setup(t); await render();
+  await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Ask')!.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  await click('Stop');
+  const details = host.querySelector('[aria-label="Strata statistics"]')!;
+  assert.match(details.textContent!, /Speed not reported/); assert.match(details.textContent!, /0\/1 report output/);
+  assert.match(details.textContent!, /1 · interrupted/);
+  assert.doesNotMatch(details.textContent!, /0\.00 s/);
+  assert.equal(details.querySelector('[aria-label="Model context usage"]'), null);
+  assert.match(host.textContent!, /cancelled/);
+});
+
 test('Administrator settings edit URL/key, load models and apply a selected model without a restart', async t => {
   const settings = { baseUrl: 'http://127.0.0.1:8080/v1', model: '', revision: 'revision-1', apiKeyConfigured: true, apiKeySource: 'saved', canStoreApiKey: true };
   const writes: { url: string; method?: string; body: Record<string, unknown> }[] = [];
