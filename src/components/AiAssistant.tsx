@@ -9,6 +9,8 @@ import { Btn, inputCls } from './ui';
 import AiMarkdown from './AiMarkdown';
 import AiSettings from './AiSettings';
 import AiTelemetry from './AiTelemetry';
+import AiPromptHistory from './AiPromptHistory';
+import { aiPromptHistoryKey, rememberAiPrompt } from '../utils/aiPromptHistory';
 import type { AiRunMetrics } from '../utils/aiMetrics';
 import { validAiIdeAction, type AiIdeAction, type AiViewContext } from '../utils/aiWorkspace';
 
@@ -17,6 +19,7 @@ interface Props { compact?: boolean; source?: string; objectName?: string; conne
 let turnSequence = 0;
 export default function AiAssistant({ compact = false, source = '', objectName = '', connectionId, initialAction = 'chat', initialDatabase = true, initialQuestion = '', viewContext }: Props) {
   const s = useStudio();
+  const promptHistoryKey = aiPromptHistoryKey(s.session);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [caps, setCaps] = useState<Capabilities | null>(null);
   const [action, setAction] = useState<AiTask>(initialAction);
@@ -69,6 +72,10 @@ export default function AiAssistant({ compact = false, source = '', objectName =
     if (!question.trim() && !object.trim() && !(includeSource && source) && !(attachView && viewContext)) { setError('Enter a question, object name, or attach source.'); return; }
     if (useDatabase && s.accessRole !== 'Analyst' && !targetId) { setError('Select a connection or turn off database evidence for a general question.'); return; }
     if (targetId && target?.status !== 'connected') { setError('Reconnect the selected connection before requesting database evidence, or turn off Database evidence for general help.'); return; }
+    if (promptHistoryKey) {
+      const saved = rememberAiPrompt(promptHistoryKey, { question: prompt, action, objectName: object, viewTitle: viewContext?.title ?? '' });
+      if (!saved.persisted) s.toast('info', 'Prompt history could not be saved to browser storage; kept for this page only.');
+    }
     const abort = new AbortController(); controller.current = abort; const requestScope = scope;
     const id = `ai-${++turnSequence}`;
     const history = aiHistory(turns);
@@ -131,6 +138,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
       <span className="text-[11px] text-mute break-all">{caps?.model}</span>
       {caps?.ready && <span className="text-[10px] text-mute">Context: {caps.contextWindowTokens?.toLocaleString() ?? 'not reported'} tokens{caps.limits ? ` · Output cap: ${caps.limits.maxOutputTokens.toLocaleString()}` : ''}</span>}
       <div className="ml-auto flex flex-wrap gap-1">{s.accessRole === 'Administrator' && <Btn disabled={busy} onClick={() => setSettingsOpen(true)} title="AI Settings"><Settings size={12} />Settings</Btn>}<Btn disabled={busy || checking} onClick={() => void refresh()} title="Refresh AI status"><RefreshCw size={12} />{checking ? 'Checking…' : 'Status'}</Btn>
+        {promptHistoryKey && <AiPromptHistory key={promptHistoryKey} storageKey={promptHistoryKey} busy={busy} onReuse={entry => { setQuestion(entry.question); setAction(entry.action); setObject(entry.objectName); }} />}
         <Btn disabled={!turns.length || busy} onClick={() => download('oracle-ai-conversation.md', conversationMarkdown(turns, target?.name ?? ''))} title="Export conversation"><Download size={12} />Export</Btn>
         <Btn disabled={busy || !turns.length} onClick={() => { setTurns([]); setError(''); }} title="New conversation"><Trash2 size={12} />New</Btn></div>
     </header>
@@ -164,7 +172,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
       </div>
       <div className="flex gap-2 items-end"><textarea aria-label="AI question" value={question} maxLength={12000} disabled={busy} onChange={e => setQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void ask(); } }} placeholder={AI_TASKS.find(task => task.id === action)!.hint} rows={compact ? 2 : 3} className={`${inputCls} flex-1 resize-y min-h-14 max-h-48`} />
         {busy ? <Btn variant="outline" onClick={cancel}><Square size={12} />Stop</Btn> : <Btn variant="primary" disabled={!caps?.ready} onClick={() => void ask()}><Send size={12} />Ask</Btn>}</div>
-      <div role="status" className="text-[11px] text-mute">{status || 'Ctrl+Enter to send · Conversations stay in memory until this tab closes.'}</div>
+      <div role="status" className="text-[11px] text-mute">{status || (promptHistoryKey ? 'Ctrl+Enter to send · Prompts saved in History · Conversations stay in memory.' : 'Ctrl+Enter to send · Conversations stay in memory.')}</div>
       {error && <p role="alert" className="text-[12px] text-err break-words">{error}</p>}
     </div>
   </section>;

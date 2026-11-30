@@ -187,6 +187,11 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.1 — 2026-11-30</div>
+              <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
+                <li>Search and reuse saved AI prompts from every AI panel, with task, object, and date details.</li>
+                <li>Keep prompt history in this browser per workspace account, with individual deletion and clear-history controls.</li>
+              </ul>
               <div className="font-mono text-accenthi">1.4.0 — 2026-11-30</div>
               <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
                 <li>Ask Strata AI from every workspace tool using the selected session, SQL, object, findings, or loaded view context.</li>
