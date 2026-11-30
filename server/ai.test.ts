@@ -195,3 +195,13 @@ test('a disconnected database target is rejected before any Strata inference or 
   const response = await fixture.post({ question: 'Document APP.PKG', connectionId: 'db-a' });
   assert.equal(response.status, 409); assert.match((await response.json()).error, /Reconnect/); assert.equal(calls, 0);
 });
+
+test('aborted AI queries drop their pooled session instead of making it reusable', async () => {
+  const access = new AiConnectionAccess(), target = {}; access.markConnected(target);
+  const abort = new AbortController(); let started!: () => void;
+  const active = new Promise<void>(resolve => { started = resolve; }); const closed: boolean[] = [];
+  const reading = new Promise<void>((_resolve, reject) => { abort.signal.addEventListener('abort', () => reject(new Error('ORA-01013 cancelled')), { once: true }); });
+  const result = access.withConnection(target, async () => ({}), async () => { started(); return reading; }, async (_session, drop) => { closed.push(drop); }, abort.signal);
+  await active; const rejected = assert.rejects(result, /ORA-01013/); abort.abort(); await rejected;
+  assert.deepEqual(closed, [true]);
+});

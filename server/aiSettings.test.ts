@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import express from 'express';
 import { normalizeStrataUrl, readAiConfig, strataHeaders } from './ai/config.ts';
 import { AiSettingsStore, parseSettingsChange } from './ai/settings.ts';
-import { registerAiRoutes } from './ai/routes.ts';
+import { registerAiRoutes, type AiRouteOptions } from './ai/routes.ts';
 import { StrataClient } from './ai/strata.ts';
 
 const defaults = readAiConfig({});
@@ -19,10 +19,10 @@ function temporary(t: TestContext) {
   return path.join(folder, 'ai-settings.json');
 }
 const update = (store: AiSettingsStore, fields: Record<string, unknown> = {}) => parseSettingsChange({ baseUrl: defaults.baseUrl, model: '', apiKeyAction: 'keep', revision: store.snapshot().revision, ...fields });
-async function fixture(t: TestContext, store: AiSettingsStore, transport: typeof fetch) {
+async function fixture(t: TestContext, store: AiSettingsStore, transport: typeof fetch, extra: Partial<AiRouteOptions> = {}) {
   const app = express(); app.use(express.json());
   app.use((req, res, next) => { res.locals.role = req.headers['x-test-role'] ?? 'Administrator'; next(); });
-  registerAiRoutes(app, { config: defaults, settings: store, createClient: config => new StrataClient(config, transport), resolveTarget: () => null });
+  registerAiRoutes(app, { config: defaults, settings: store, createClient: config => new StrataClient(config, transport), resolveTarget: () => null, ...extra });
   const listener = app.listen(0, '127.0.0.1'); await once(listener, 'listening');
   t.after(() => { listener.closeAllConnections(); listener.close(); });
   const address = listener.address(); assert.ok(address && typeof address !== 'string');
@@ -123,4 +123,27 @@ test('model discovery uses unsaved URL/key without persisting; save updates capa
   assert.equal(chat.status, 200); assert.match(chat.body, /"outcome":"complete"/);
   assert.equal(observed.at(-1)?.model, 'coder-local');
   const redacted = await request('settings'); assert.equal(redacted.body.apiKeyConfigured, true); assert.ok(!JSON.stringify(redacted.body).includes('private-test-key'));
+});
+
+test('persisted AI settings override invalid environment defaults and remain usable', async t => {
+  const filename = temporary(t), key = randomBytes(32), store = new AiSettingsStore(filename, key, defaults);
+  store.save(update(store, { baseUrl: 'http://10.0.0.20:9000/v1', model: 'saved-model' }));
+  const request = await fixture(t, store, async url => {
+    assert.ok(String(url).startsWith('http://10.0.0.20:9000/'));
+    return Response.json(String(url).endsWith('/health') ? { status: 'ok' } : { data: [{ id: 'saved-model' }] });
+  }, { config: undefined, settings: undefined, settingsFile: filename, encryptionKey: key, env: { DATAFORGE_STRATA_URL: 'not a URL', DATAFORGE_AI_TIMEOUT_MS: 'invalid' } });
+  assert.equal((await request('settings')).status, 200);
+  const capabilities = await request('capabilities'); assert.equal(capabilities.body.ready, true); assert.equal(capabilities.body.model, 'saved-model');
+});
+
+test('administrators can recover invalid environment defaults in Settings without enabling an unsaved fallback', async t => {
+  const filename = temporary(t), key = randomBytes(32), store = new AiSettingsStore(filename, key, defaults);
+  let calls = 0;
+  const request = await fixture(t, store, async url => { calls++; return Response.json(String(url).endsWith('/health') ? { status: 'ok' } : { data: [{ id: 'local-model' }] }); }, {
+    config: undefined, settings: undefined, settingsFile: filename, encryptionKey: key, env: { DATAFORGE_STRATA_URL: 'https://cloud.example/v1' },
+  });
+  assert.equal((await request('capabilities')).body.enabled, false); assert.equal(calls, 0);
+  const snapshot = (await request('settings')).body;
+  assert.equal((await request('settings', 'PUT', { baseUrl: snapshot.baseUrl, model: 'local-model', revision: snapshot.revision, apiKeyAction: 'keep' })).status, 200);
+  assert.equal((await request('capabilities')).body.ready, true);
 });

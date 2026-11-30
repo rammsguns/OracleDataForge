@@ -18,11 +18,11 @@ const caps = { enabled: true, ready: true, model: 'local-model', databaseTools: 
 function setup(t: TestContext) {
   const host = browser.document.createElement('div'); browser.document.body.append(host);
   const root = createRoot(host as unknown as HTMLElement); const opened: string[] = [];
-  const studio = (connection = 'db-a', role = 'Developer', status = 'connected') => ({
+  const studio = (connection = 'db-a', role = 'Developer', status = 'connected', hostName = 'original-host') => ({
     activeConnId: connection, accessRole: role, session: null, toast: () => {}, setActiveConnId: () => {},
-    connections: [{ id: connection, name: `Database ${connection}`, user: 'APP', status }], openSqlWorksheet: (code: string) => opened.push(code),
+    connections: [{ id: connection, name: `Database ${connection}`, user: 'APP', host: hostName, status }], openSqlWorksheet: (code: string) => opened.push(code),
   }) as unknown as ReturnType<typeof useStudio>;
-  const render = (connection = 'db-a', role = 'Developer', status = 'connected') => act(async () => root.render(<StudioSnapshot value={studio(connection, role, status)}><AiAssistant source="PACKAGE demo AS END;" objectName="APP.DEMO" initialAction="document" /></StudioSnapshot>));
+  const render = (connection = 'db-a', role = 'Developer', status = 'connected', hostName = 'original-host') => act(async () => root.render(<StudioSnapshot value={studio(connection, role, status, hostName)}><AiAssistant source="PACKAGE demo AS END;" objectName="APP.DEMO" initialAction="document" /></StudioSnapshot>));
   const click = async (label: string) => {
     const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label);
     assert.ok(button, `Missing button: ${label}`); await act(async () => button.click());
@@ -153,4 +153,19 @@ test('idle connections require an explicit reconnect before requesting AI eviden
   });
   const { host, render, click } = setup(t); await render('db-a', 'Developer', 'idle'); await click('Ask');
   assert.match(host.textContent!, /Reconnect the selected connection/); assert.equal(chatCalls, 0);
+});
+
+test('assistant history is cleared when a saved connection changes host under the same ID', async t => {
+  const bodies: { history: unknown[] }[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.endsWith('capabilities')) return Response.json(caps);
+    bodies.push(JSON.parse(String(init?.body)));
+    return new Response(event('delta', { text: bodies.length === 1 ? 'Evidence from original host' : 'Fresh target' }) + event('done', { outcome: 'complete' }));
+  });
+  const { host, render, click } = setup(t);
+  await render('db-a', 'Developer', 'connected', 'original-host'); await click('Ask');
+  assert.match(host.textContent!, /Evidence from original host/);
+  await render('db-a', 'Developer', 'connected', 'replacement-host');
+  assert.doesNotMatch(host.textContent!, /Evidence from original host/);
+  await click('Ask'); assert.deepEqual(bodies[1].history, []);
 });

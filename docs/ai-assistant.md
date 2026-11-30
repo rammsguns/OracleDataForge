@@ -153,3 +153,5 @@ DataForge connection and its privileges define the target. The old external Harn
 provider wiring is replaced; `DATAFORGE_HARNESS_*` settings no longer enable it.
 
 Database evidence requires a connected target. Reconnect idle connections explicitly; AI requests do not open them. Disconnecting while a request is gathering evidence invalidates subsequent reads, including a session still being acquired.
+
+Changing a saved connection's target clears its AI conversation, including worksheet and object-editor assistants. Interrupted AI sessions are dropped from the shared pool. Valid saved AI settings override invalid environment defaults; if none are saved, administrators can correct them in Settings before AI is enabled.

@@ -54,23 +54,29 @@ export interface AiRouteOptions {
   settings?: AiSettingsStore;
   settingsFile?: string;
   encryptionKey?: Buffer | null;
+  env?: NodeJS.ProcessEnv;
 }
 
 export function registerAiRoutes(app: Express, options: AiRouteOptions): void {
   let config: AiConfig | undefined = options.config, configError = '';
   let settings = options.settings;
-  try {
-    config ??= readAiConfig(process.env);
-    if (!settings && options.settingsFile) settings = new AiSettingsStore(options.settingsFile, options.encryptionKey ?? null, config);
+  const env = options.env ?? process.env;
+  try { config ??= readAiConfig(env); }
+  catch {
+    configError = 'Invalid environment defaults. Open AI Settings to save valid local Strata settings.';
+    config = readAiConfig(env, true); // Only for reading the store / UI recovery; not active until valid settings are saved.
   }
-  catch { configError = 'Invalid local Strata configuration. Check docs/ai-assistant.md.'; }
+  try {
+    if (!settings && options.settingsFile) settings = new AiSettingsStore(options.settingsFile, options.encryptionKey ?? null, config);
+  } catch { configError = 'Cannot read saved AI settings. Check the backend encryption key and settings file.'; }
+  const configurationError = () => settings?.hasSavedSettings ? '' : configError;
   const createClient = options.createClient ?? ((value: AiConfig) => options.client ?? new StrataClient(value));
   registerAiSettingsRoutes(app, () => settings, createClient);
   app.get('/api/ai/capabilities', async (_req, res) => {
     const active = settings?.current() ?? config;
-    const client = !configError && active ? createClient(active) : undefined;
-    const base = { provider: 'Strata Local', actions: AI_ACTIONS, enabled: Boolean(!configError && active?.enabled), databaseTools: res.locals.role !== 'Analyst' };
-    if (!active?.enabled || !client) { res.json({ ...base, ready: false, detail: configError || 'AI is disabled. Set DATAFORGE_AI_ENABLED=true to use local Strata.' }); return; }
+    const client = !configurationError() && active ? createClient(active) : undefined;
+    const base = { provider: 'Strata Local', actions: AI_ACTIONS, enabled: Boolean(!configurationError() && active?.enabled), databaseTools: res.locals.role !== 'Analyst' };
+    if (!active?.enabled || !client) { res.json({ ...base, ready: false, detail: configurationError() || 'AI is disabled. Set DATAFORGE_AI_ENABLED=true to use local Strata.' }); return; }
     try {
       const model = await client.ready(AbortSignal.timeout(6000));
       res.json({ ...base, ready: true, model, detail: 'Local Strata is ready. Database evidence uses the selected connection.' });
@@ -81,9 +87,9 @@ export function registerAiRoutes(app: Express, options: AiRouteOptions): void {
 
   app.post('/api/ai/chat', async (req, res) => {
     const active = settings?.current() ?? config;
-    const client = !configError && active ? createClient(active) : undefined;
+    const client = !configurationError() && active ? createClient(active) : undefined;
     const runConfig = active;
-    if (!runConfig?.enabled || !client) { res.status(503).json({ error: configError || 'Local AI is disabled.' }); return; }
+    if (!runConfig?.enabled || !client) { res.status(503).json({ error: configurationError() || 'Local AI is disabled.' }); return; }
     let input: AiRequest;
     try { input = parseAiRequest(req.body); }
     catch (error) { res.status(400).json({ error: (error as Error).message }); return; }

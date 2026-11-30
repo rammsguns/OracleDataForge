@@ -30,7 +30,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
   const mounted = useRef(false);
   const targetId = s.accessRole === 'Analyst' || !useDatabase ? '' : connectionId ?? s.activeConnId;
   const target = s.connections.find(item => item.id === targetId);
-  const scope = `${targetId}:${s.accessRole}:${JSON.stringify(s.session)}`;
+  const scope = JSON.stringify([targetId, target?.host, target?.port, target?.user, target?.database, target?.authMode, target?.walletId, target?.role, target?.readOnly, s.accessRole, s.session]);
   const scopeRef = useRef(scope); scopeRef.current = scope;
   const refresh = async () => {
     statusController.current?.abort(); const abort = new AbortController(); statusController.current = abort;

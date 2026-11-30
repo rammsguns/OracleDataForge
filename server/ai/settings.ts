@@ -47,6 +47,7 @@ export class AiSettingsStore {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Cannot read saved AI settings. Check the settings file and DATAFORGE_ENCRYPTION_KEY.');
     }
   }
+  get hasSavedSettings(): boolean { return this.saved !== undefined; }
   current(): AiConfig { return { ...this.defaults, ...this.saved }; }
   snapshot() {
     const config = this.current();

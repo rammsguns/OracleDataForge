@@ -4991,7 +4991,7 @@ registerAiRoutes(app, {
             });
             return result.rows ?? [];
           } finally { signal.removeEventListener("abort", cancel); }
-        }, (conn, drop) => conn.close({ drop }).catch(() => {}));
+        }, (conn, drop) => conn.close({ drop }).catch(() => {}), signal);
       },
     };
   },

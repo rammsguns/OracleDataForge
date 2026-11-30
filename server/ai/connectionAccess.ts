@@ -26,15 +26,18 @@ export class AiConnectionAccess {
   assertConnected(connection: object, expected = this.capture(connection)): void {
     if (this.capture(connection) !== expected || !expected.connected) throw new AiConnectionUnavailable();
   }
-  async withConnection<Session, Result>(connection: object, open: () => Promise<Session>, read: (session: Session) => Promise<Result>, close: (session: Session, drop: boolean) => Promise<void>): Promise<Result> {
+  async withConnection<Session, Result>(connection: object, open: () => Promise<Session>, read: (session: Session) => Promise<Result>, close: (session: Session, drop: boolean) => Promise<void>, signal?: AbortSignal): Promise<Result> {
+    signal?.throwIfAborted();
     const state = this.capture(connection);
     this.assertConnected(connection, state); // No acquisition, pool creation or inference may reopen an idle target.
     const session = await open();
     try {
+      signal?.throwIfAborted();
       this.assertConnected(connection, state);
       const result = await read(session);
+      signal?.throwIfAborted();
       this.assertConnected(connection, state);
       return result;
-    } finally { await close(session, this.capture(connection) !== state || !state.connected); }
+    } finally { await close(session, this.capture(connection) !== state || !state.connected || !!signal?.aborted); }
   }
 }

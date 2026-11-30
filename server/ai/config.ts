@@ -13,8 +13,9 @@ export interface AiConfig {
   contextChars: number;
 }
 
-function integer(value: string | undefined, fallback: number, min: number, max: number): number {
+function integer(value: string | undefined, fallback: number, min: number, max: number, recover = false): number {
   const n = value === undefined ? fallback : Number(value);
+  if ((!Number.isInteger(n) || n < min || n > max) && recover) return fallback;
   if (!Number.isInteger(n) || n < min || n > max) throw new Error("Invalid Strata limit configuration. See docs/ai-assistant.md.");
   return n;
 }
@@ -37,15 +38,18 @@ export function normalizeStrataUrl(value: string): string {
   return url.href.replace(/\/$/, "");
 }
 
-export function readAiConfig(env: NodeJS.ProcessEnv): AiConfig {
+export function readAiConfig(env: NodeJS.ProcessEnv, recoverDefaults = false): AiConfig {
+  let baseUrl: string;
+  try { baseUrl = normalizeStrataUrl(env.DATAFORGE_STRATA_URL ?? env.PIAGENT_LLM_BASE_URL ?? "http://127.0.0.1:8080/v1"); }
+  catch (error) { if (!recoverDefaults) throw error; baseUrl = "http://127.0.0.1:8080/v1"; }
   return {
     enabled: env.DATAFORGE_AI_ENABLED !== "false",
-    baseUrl: normalizeStrataUrl(env.DATAFORGE_STRATA_URL ?? env.PIAGENT_LLM_BASE_URL ?? "http://127.0.0.1:8080/v1"),
+    baseUrl,
     model: (env.DATAFORGE_STRATA_MODEL ?? env.PIAGENT_LLM_MODEL ?? "").trim(),
     apiKeyFile: env.DATAFORGE_STRATA_API_KEY_FILE ?? env.PIAGENT_LLM_API_KEY_FILE ?? "",
-    maxTokens: integer(env.DATAFORGE_AI_MAX_OUTPUT_TOKENS, 8000, 512, 16000),
-    timeoutMs: integer(env.DATAFORGE_AI_TIMEOUT_MS, 600000, 10000, 900000),
-    contextChars: integer(env.DATAFORGE_AI_CONTEXT_CHARS, 96000, 16000, 256000),
+    maxTokens: integer(env.DATAFORGE_AI_MAX_OUTPUT_TOKENS, 8000, 512, 16000, recoverDefaults),
+    timeoutMs: integer(env.DATAFORGE_AI_TIMEOUT_MS, 600000, 10000, 900000, recoverDefaults),
+    contextChars: integer(env.DATAFORGE_AI_CONTEXT_CHARS, 96000, 16000, 256000, recoverDefaults),
   };
 }
 

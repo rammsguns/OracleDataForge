@@ -12,6 +12,7 @@ Dates are the date the change landed on `main`.
 
 - Administrator AI Settings for local/private LAN Strata URLs, encrypted API keys, model discovery and model selection; changes apply without restarting the backend.
 - AI metadata reads respect disconnected targets and require an explicit reconnect, including when disconnect races session acquisition.
+- Interrupted AI sessions are dropped; connection configuration changes clear assistant history; Settings can recover invalid environment defaults.
 
 ## 1.3.0 — 2026-11-29
 
