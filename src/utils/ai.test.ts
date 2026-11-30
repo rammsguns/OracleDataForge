@@ -35,15 +35,18 @@ test('prompt archive persists exact questions, bounds storage and excludes attac
 });
 
 test('prompt archive rejects corrupt, duplicate and unsupported stored records', t => {
-  const { data } = promptStorage(t);
+  const { data, storage } = promptStorage(t);
   const key = 'corrupt-prompts';
   data.set(key, '{broken json');
   assert.deepEqual(loadAiPrompts(key).entries, []);
+  assert.equal(loadAiPrompts(key).persisted, true);
   const entry = { id: 'one', createdAt: '2026-11-30T18:00:00Z', action: 'chat', question: 'Hello', objectName: '', viewTitle: '' };
   data.set(key, JSON.stringify([null, { ...entry, action: 'execute' }, { ...entry, question: 'x'.repeat(12001) }, entry, entry]));
   assert.deepEqual(loadAiPrompts(key).entries, [entry]);
   writeAiPrompts(key, []);
   assert.equal(data.has(key), false);
+  t.mock.method(storage, 'getItem', () => { throw new Error('storage blocked'); });
+  assert.equal(loadAiPrompts(key).persisted, false);
 });
 
 test('quota failures retain unsaved additions and deletions in memory until storage recovers', t => {

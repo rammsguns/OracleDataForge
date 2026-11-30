@@ -40,17 +40,19 @@ function sanitize(value: unknown): AiPromptEntry[] {
 }
 
 export function loadAiPrompts(key: string): AiPromptArchive {
-  try {
-    const raw = localStorage.getItem(key);
-    const pending = memory.get(key);
-    if (pending && !pending.persisted && (!stored.has(key) || raw === stored.get(key))) return pending;
-    stored.set(key, raw);
-    // Avoid parsing unbounded or corrupt browser data.
-    const entries = raw && raw.length <= 1600000 ? sanitize(JSON.parse(raw)) : [];
-    const result = { entries, persisted: true };
-    memory.set(key, result);
-    return result;
-  } catch { return { entries: memory.get(key)?.entries ?? [], persisted: false }; }
+  let raw: string | null;
+  try { raw = localStorage.getItem(key); }
+  catch { return { entries: memory.get(key)?.entries ?? [], persisted: false }; }
+  const pending = memory.get(key);
+  if (pending && !pending.persisted && (!stored.has(key) || raw === stored.get(key))) return pending;
+  stored.set(key, raw);
+  let entries: AiPromptEntry[] = [];
+  // Corrupt history is empty; it does not imply that browser storage is unavailable.
+  try { if (raw && raw.length <= 1600000) entries = sanitize(JSON.parse(raw)); }
+  catch { /* Ignore malformed browser data. The next write replaces it. */ }
+  const result = { entries, persisted: true };
+  memory.set(key, result);
+  return result;
 }
 
 export function writeAiPrompts(key: string, entries: AiPromptEntry[]): AiPromptArchive {
