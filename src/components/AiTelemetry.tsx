@@ -8,8 +8,9 @@ export default function AiTelemetry({ metrics, active = false }: { metrics: AiRu
   const prompt = reportedTokenTotal(metrics.rounds, 'promptTokens');
   const output = reportedTokenTotal(metrics.rounds, 'outputTokens');
   const cached = reportedTokenTotal(metrics.rounds, 'cachedTokens');
-  const used = latest?.promptTokens === undefined ? undefined : latest.promptTokens + (latest.outputTokens ?? 0);
+  const used = latest?.promptTokens === undefined || latest.outputTokens === undefined ? undefined : latest.promptTokens + latest.outputTokens;
   const percent = used === undefined || !metrics.contextWindowTokens ? undefined : used / metrics.contextWindowTokens * 100;
+  const queueMs = metrics.rounds.length && metrics.rounds.every(round => round.queueMs !== undefined) ? metrics.rounds.reduce((sum, round) => sum + round.queueMs!, 0) : undefined;
   const speed = latest?.tokensPerSecond;
   return <details className="mt-3 border-t border-bdrsoft pt-2 text-[11px]" aria-label="Strata statistics">
     <summary className="cursor-pointer text-mute flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -25,7 +26,7 @@ export default function AiTelemetry({ metrics, active = false }: { metrics: AiRu
       <dt className="text-mute">Generation speed</dt><dd>{speed === undefined ? 'Not reported' : `${speed.toFixed(1)} tokens/s · ${latest?.speedSource === 'server' ? 'Strata timing' : 'approximate, measured stream time'}`}</dd>
       <dt className="text-mute">Prompt processing</dt><dd>{latest?.promptTokensPerSecond === undefined ? 'Not reported' : `${latest.promptTokensPerSecond.toFixed(1)} tokens/s`}</dd>
       <dt className="text-mute">First token · latest round</dt><dd>{duration(latest?.firstTokenMs)}</dd>
-      <dt className="text-mute">DataForge queue · all rounds</dt><dd>{duration(metrics.rounds.reduce((sum, round) => sum + round.queueMs, 0))}</dd>
+      <dt className="text-mute">DataForge queue · all rounds</dt><dd>{duration(queueMs)}</dd>
       <dt className="text-mute">Inference · latest round</dt><dd>{duration(latest?.elapsedMs)}</dd>
       <dt className="text-mute">Prefill / decode · latest round</dt><dd>{duration(latest?.promptMs)} / {duration(latest?.decodeMs)}</dd>
       <dt className="text-mute">Prompt / output · latest round</dt><dd>{count(latest?.promptTokens)} / {count(latest?.outputTokens)} tokens</dd>

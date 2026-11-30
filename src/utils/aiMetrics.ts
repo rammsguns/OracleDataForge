@@ -14,7 +14,7 @@ export interface AiCompletionMetrics {
   tokensPerSecond?: number;
   speedSource?: 'server' | 'observed';
 }
-export interface AiRoundMetrics extends AiCompletionMetrics {
+export interface AiRoundMetrics extends Partial<AiCompletionMetrics> {
   round: number;
   contextChars: number;
   complete: boolean;

@@ -70,10 +70,11 @@ export class StrataClient {
       if (!health || health.loaded === false || health.model_loaded === false || !["ok", "healthy", "loaded"].includes(health.status ?? "")) {
         throw new Error("Strata is unloaded or not ready. Load the model in Strata and refresh status.");
       }
-      const models = await boundedJson(await this.request("/models", signal)) as { data?: { id: string; meta?: { n_ctx?: number }; max_model_len?: number; context_length?: number; max_context_length?: number }[] };
-      const ids = models?.data?.map(model => model.id).filter(id => typeof id === "string" && id.length > 0) ?? [];
+      const models = await boundedJson(await this.request("/models", signal)) as { data?: { id: string; meta?: { n_ctx?: number }; max_model_len?: number; context_length?: number; max_context_length?: number }[] } | null;
+      const entries = Array.isArray(models?.data) ? models.data.filter(model => model && typeof model === 'object' && typeof model.id === 'string' && model.id.length > 0) : [];
+      const ids = entries.map(model => model.id);
       this.contextWindows.clear();
-      for (const model of models.data ?? []) {
+      for (const model of entries) {
         const context = [model.meta?.n_ctx, model.max_model_len, model.context_length, model.max_context_length,
           ...(ids.length === 1 || health.model === model.id ? [health.max_context] : [])]
           .map(value => metricNumber(value, true)).find(value => value !== undefined && value > 0);

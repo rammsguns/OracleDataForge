@@ -113,8 +113,8 @@ test('Strata details label unavailable token data and retain partial statistics 
   t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
     if (url.endsWith('capabilities')) return Response.json(caps);
     return new Response(new ReadableStream({ start(controller) {
-      controller.enqueue(new TextEncoder().encode(event('metrics', { contextBudgetChars: 96000, maxOutputTokens: 8000, elapsedMs: 1000, toolCalls: 0, prunedHistoryMessages: 0,
-        rounds: [{ round: 1, contextChars: 3000, queueMs: 0, elapsedMs: 900, complete: false }] })));
+      controller.enqueue(new TextEncoder().encode(event('metrics', { contextWindowTokens: 32768, contextBudgetChars: 96000, maxOutputTokens: 8000, elapsedMs: 1000, toolCalls: 0, prunedHistoryMessages: 0,
+        rounds: [{ round: 1, contextChars: 3000, promptTokens: 1000, complete: false }] })));
       init!.signal!.addEventListener('abort', () => controller.error(new Error('aborted')), { once: true });
     } }));
   });
@@ -124,6 +124,7 @@ test('Strata details label unavailable token data and retain partial statistics 
   const details = host.querySelector('[aria-label="Strata statistics"]')!;
   assert.match(details.textContent!, /Speed not reported/); assert.match(details.textContent!, /0\/1 report output/);
   assert.match(details.textContent!, /1 · interrupted/);
+  assert.doesNotMatch(details.textContent!, /0\.00 s/);
   assert.equal(details.querySelector('[aria-label="Model context usage"]'), null);
   assert.match(host.textContent!, /cancelled/);
 });

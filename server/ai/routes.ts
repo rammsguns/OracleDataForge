@@ -150,7 +150,7 @@ export function registerAiRoutes(app: Express, options: AiRouteOptions): void {
           if (message.role === 'tool') message.content = '[Earlier tool evidence pruned to fit context; do not claim unobserved details.]';
         }
         if (size() > runConfig.contextChars - 4000) throw new Error('The evidence context is full. Start a new conversation or narrow the task.');
-        const roundMetrics = { round: round + 1, contextChars: size(), queueMs: 0, elapsedMs: 0, complete: false };
+        const roundMetrics = { round: round + 1, contextChars: size(), complete: false };
         metrics.rounds.push(roundMetrics); emitMetrics();
         const answer = await client.complete(model, messages, tools, signal, text => emit('delta', { text }), update => {
           Object.assign(roundMetrics, update); emitMetrics();

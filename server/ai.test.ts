@@ -138,6 +138,14 @@ test('Strata context capacity is discovered from model metadata with a health fa
   assert.equal(fallback.contextWindow('other'), undefined);
 });
 
+test('malformed model listings degrade to an empty model list without a raw TypeError', async () => {
+  for (const payload of [null, false, [], { data: null }, { data: 'invalid' }, { data: [null, 1, {}, { id: 5 }] }]) {
+    const client = new StrataClient(config, async url => Response.json(String(url).endsWith('/health') ? { status: 'ok', max_context: 65536 } : payload));
+    assert.deepEqual(await client.listModels(signal()), []);
+    await assert.rejects(client.ready(signal()), /Select the loaded model/);
+  }
+});
+
 test('serial queue cancellation removes a waiting request without overlapping the active one', async () => {
   const queue = new StrataQueue(); let release!: () => void; const held = new Promise<void>(resolve => { release = resolve; });
   const first = queue.run(signal(), () => held);
@@ -230,6 +238,33 @@ test('disconnect aborts the upstream Strata request', async t => {
   const response = await fixture.post({ question: 'Help' }); await waiting;
   await response.body!.cancel();
   await Promise.race([cancelled, new Promise((_, reject) => setTimeout(() => reject(new Error('upstream was not aborted')), 1500))]);
+});
+
+test('cancellation before queue acquisition leaves inference timings unreported', async t => {
+  let release!: () => void, acquired!: () => void;
+  const acquiredPromise = new Promise<void>(resolve => { acquired = resolve; });
+  const blocker = mockClient(() => new Promise<Response>(resolve => { release = () => resolve(stream(packet({ content: 'Blocker done' }, 'stop'))); acquired(); }));
+  let startBlocked!: () => void;
+  const blocked = new Promise<void>(resolve => { startBlocked = resolve; });
+  let finished = false;
+  const queuedClient = mockClient(() => { throw new Error('Queued request must never run inference'); });
+  // Readiness succeeds before another conversation acquires the shared inference queue.
+  queuedClient.ready = async () => { startBlocked(); await acquiredPromise; return 'model'; };
+  const fixture = await server(t, queuedClient);
+  const abort = new AbortController();
+  const request = fetch(`${fixture.url}/api/ai/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: 'Help' }), signal: abort.signal });
+  await blocked;
+  const holding = blocker.complete('model', [], [], signal(), () => {});
+  await acquiredPromise;
+  try {
+    const response = await request;
+    const reader = response.body!.getReader(); const decoder = new TextDecoder(); let body = '';
+    while (!body.includes('"round":1')) { const part = await reader.read(); assert.equal(part.done, false); body += decoder.decode(part.value, { stream: true }); }
+    const rounds = body.split('\n\n').filter(block => block.startsWith('event: metrics')).map(block => JSON.parse(block.split('data: ')[1])).at(-1).rounds;
+    assert.equal(rounds[0].queueMs, undefined); assert.equal(rounds[0].elapsedMs, undefined);
+    abort.abort(); await reader.cancel().catch(() => {}); finished = true;
+  } finally { abort.abort(); release(); await holding; }
+  assert.equal(finished, true);
 });
 
 test('idle AI evidence never opens a session and disconnect blocks reads until explicitly reconnected', async () => {
