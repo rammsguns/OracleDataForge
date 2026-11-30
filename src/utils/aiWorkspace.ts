@@ -27,6 +27,9 @@ export type AiIdeKind = typeof AI_IDE_FEATURES[number]['kind'];
 export interface AiIdeAction { kind: AiIdeKind; title: string; payload?: string }
 export interface AiViewContext { feature: AiIdeKind; title: string; capturedAt: string; snapshot: string }
 
+/** Existing table/routine tabs accept a single unqualified identifier. */
+export const isAiNavigationName = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_$#]{0,127}$/.test(value);
+
 export function canOpenAiFeature(kind: string, role: AccessRole | string): boolean {
   if (!AI_IDE_FEATURES.some(feature => feature.kind === kind)) return false;
   if (role === 'Administrator' || role === 'Developer') return true;
@@ -41,7 +44,8 @@ export function validAiIdeAction(value: unknown, role: string): value is AiIdeAc
   const feature = AI_IDE_FEATURES.find(feature => feature.kind === action.kind);
   return !!feature && canOpenAiFeature(action.kind, role) && action.title === feature.title &&
     (action.payload === undefined || typeof action.payload === 'string' && action.payload.length <= 600 && !/[\x00-\x1f]/.test(action.payload) && !action.payload.startsWith('owned-object:')) &&
-    (!feature.object || !!action.payload?.trim());
+    (!feature.object || isAiNavigationName(action.payload)) &&
+    (!['deps', 'joblog'].includes(action.kind) || action.payload === undefined || isAiNavigationName(action.payload));
 }
 
 export const AI_VIEW_LIMIT = 24000;
@@ -49,7 +53,7 @@ export const AI_VIEW_LIMIT = 24000;
 export function aiSnapshot(data: unknown, limit = AI_VIEW_LIMIT): string {
   const seen = new WeakSet<object>();
   const text = JSON.stringify(data, (key, value: unknown) => {
-    if (/password|secret|api.?key|authorization|wallet|(^|_)token($|_)/i.test(key)) return '[omitted]';
+    if (/password|secret|api.?key|authorization|wallet|token/i.test(key)) return '[omitted]';
     if (typeof value === 'object' && value !== null) {
       if (seen.has(value)) return '[repeated reference]';
       seen.add(value);

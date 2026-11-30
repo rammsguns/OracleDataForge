@@ -24,6 +24,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
   const [object, setObject] = useState(objectName);
   const [attachSource, setAttachSource] = useState(!!source && source.length <= 64000);
   const [useDatabase, setUseDatabase] = useState(initialDatabase && s.accessRole !== 'Analyst');
+  const [chosenConnectionId, setChosenConnectionId] = useState('');
   const [attachView, setAttachView] = useState(true);
   const [turns, setTurns] = useState<AiTurn[]>([]);
   const [busy, setBusy] = useState(false), [status, setStatus] = useState(''), [error, setError] = useState('');
@@ -32,7 +33,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
   const statusController = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
-  const proposalConnectionId = connectionId ?? s.activeConnId;
+  const proposalConnectionId = connectionId === '' ? chosenConnectionId : connectionId ?? s.activeConnId;
   const targetId = s.accessRole === 'Analyst' || !useDatabase ? '' : proposalConnectionId;
   const target = s.connections.find(item => item.id === proposalConnectionId);
   const scope = JSON.stringify([proposalConnectionId, target?.host, target?.port, target?.user, target?.database, target?.authMode, target?.walletId, target?.role, target?.readOnly, s.accessRole, s.session]);
@@ -134,7 +135,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
     {!caps?.ready && <div className="p-3 bg-panel2 text-[12px] border-b border-bdrsoft" role="status">{caps?.detail ?? 'Checking local Strata…'}<p className="text-mute mt-1">{s.accessRole === 'Administrator' ? 'Open Settings to configure the Strata API URL, API key and model.' : 'Ask a workspace administrator to check AI Settings.'}</p></div>}
     <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-bdrsoft text-[11px] shrink-0">
       <label className="flex gap-1.5 items-center"><input type="checkbox" checked={useDatabase && s.accessRole !== 'Analyst'} disabled={busy || s.accessRole === 'Analyst'} onChange={e => setUseDatabase(e.target.checked)} />Database evidence</label>
-      {useDatabase && s.accessRole !== 'Analyst' && <select aria-label="AI connection" className="bg-panel2 rounded border border-bdr px-2 py-1 max-w-60" value={connectionId ?? s.activeConnId} disabled={busy || !!connectionId} onChange={e => s.setActiveConnId(e.target.value)}><option value="">Select connection</option>{s.connections.map(connection => <option key={connection.id} value={connection.id}>{connection.name}</option>)}</select>}
+      {useDatabase && s.accessRole !== 'Analyst' && <select aria-label="AI connection" className="bg-panel2 rounded border border-bdr px-2 py-1 max-w-60" value={proposalConnectionId} disabled={busy || !!connectionId} onChange={e => connectionId === '' ? setChosenConnectionId(e.target.value) : s.setActiveConnId(e.target.value)}><option value="">Select connection</option>{s.connections.map(connection => <option key={connection.id} value={connection.id}>{connection.name}</option>)}</select>}
       <span className="text-mute">{s.accessRole === 'Analyst' ? 'General questions and supplied text · no database tools' : 'Metadata and source reads · scripts open for review'}</span>
     </div>
     {viewContext && <details className="shrink-0 border-b border-bdrsoft px-3 py-2 text-[11px]">

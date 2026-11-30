@@ -1,4 +1,4 @@
-import { AI_IDE_FEATURES, canOpenAiFeature, type AiIdeAction } from '../../src/utils/aiWorkspace.ts';
+import { AI_IDE_FEATURES, canOpenAiFeature, isAiNavigationName, type AiIdeAction } from '../../src/utils/aiWorkspace.ts';
 import { dbaModules } from '../../src/utils/dbaModules.ts';
 import type { ToolDefinition } from './strata.ts';
 
@@ -7,7 +7,7 @@ export function ideTool(role: string): ToolDefinition {
     description: 'Suggest opening a DataForge IDE feature. Returns a button for the user to click; does not open it automatically, run SQL, compile, kill sessions or apply changes. Uses this turn\'s pinned connection. Use objectName for object/table/routine tools, page for a DBA Manager section, and instance/sid/serial together to select a session.',
     parameters: { type: 'object', additionalProperties: false, required: ['feature'], properties: {
       feature: { type: 'string', enum: AI_IDE_FEATURES.filter(feature => canOpenAiFeature(feature.kind, role)).map(feature => feature.kind) },
-      objectName: { type: 'string', maxLength: 300 },
+      objectName: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_$#]{0,127}$', description: 'Unqualified standard Oracle identifier on the selected schema; no owner prefix or quote delimiters. Use worksheet SQL for cross-schema or quoted identifiers.' },
       page: { type: 'string', enum: dbaModules.flatMap(module => module.pages.map(page => page.id)) },
       instance: { type: 'integer', minimum: 1 }, sid: { type: 'integer', minimum: 1 }, serial: { type: 'integer', minimum: 0 },
     } } } };
@@ -19,9 +19,9 @@ export function proposeIdeAction(args: Record<string, unknown>, role: string): A
   if (!feature || !canOpenAiFeature(feature.kind, role)) throw new Error('This IDE feature is unavailable for your role.');
   const action: AiIdeAction = { kind: feature.kind, title: feature.title };
   if (args.objectName !== undefined) {
-    if (typeof args.objectName !== 'string' || !args.objectName.trim() || args.objectName.length > 300 || /[\x00-\x1f]/.test(args.objectName) || args.objectName.startsWith('owned-object:')) throw new Error('Supply an Oracle object name.');
+    if (!isAiNavigationName(args.objectName)) throw new Error('IDE navigation requires an unqualified standard Oracle identifier. Use a worksheet for cross-schema or quoted names.');
     if (!feature.object && !['deps', 'joblog'].includes(feature.kind)) throw new Error('This feature does not accept an object name.');
-    action.payload = args.objectName;
+    action.payload = args.objectName.toUpperCase();
   }
   if (feature.object && !action.payload) throw new Error('This IDE feature requires an object name.');
   if (feature.kind === 'compile') action.payload = 'schema';

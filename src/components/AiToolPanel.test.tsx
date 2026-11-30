@@ -78,3 +78,18 @@ test('AI discussion survives navigating away while the document view unmounts', 
   await click('Use latest view'); await click('Ask');
   assert.equal(JSON.parse((requests.filter(request => request.body).at(-1)!.body!.viewContext as { snapshot: string }).snapshot).sessions.selected.sid, 99);
 });
+
+test('cross-workspace evidence requires an explicit local connection choice', async t => {
+  const { host, requests, render, click, opened } = setup(t);
+  await render(32, 'db-a', 'compare'); await click('Ask AI');
+  const database = [...host.querySelectorAll('input[type="checkbox"]')].find(box => box.parentElement?.textContent?.includes('Database evidence')) as unknown as HTMLInputElement;
+  await act(async () => database.click());
+  const select = host.querySelector('[aria-label="AI connection"]') as unknown as HTMLSelectElement;
+  assert.equal(select.disabled, false); assert.equal(select.value, '');
+  await click('Ask'); assert.equal(requests.filter(request => request.body).length, 0);
+  assert.match(host.textContent!, /Select a connection/);
+  await act(async () => { select.value = 'db-a'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click('Ask');
+  assert.equal(requests.find(request => request.body)!.body!.connectionId, 'db-a');
+  assert.deepEqual(opened, []); // Choosing evidence does not change the IDE's global connection.
+});

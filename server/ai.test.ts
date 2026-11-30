@@ -14,6 +14,8 @@ const signal = () => AbortSignal.timeout(5000);
 
 test('IDE navigation proposals are allowlisted, role checked and cannot carry connection overrides or commands', () => {
   assert.deepEqual(proposeIdeAction({ feature: 'dbamanager', page: 'memory' }, 'Developer'), { kind: 'dbamanager', title: 'DBA Manager', payload: 'memory' });
+  assert.deepEqual(proposeIdeAction({ feature: 'data', objectName: 'emp' }, 'Developer'), { kind: 'data', title: 'Table data', payload: 'EMP' });
+  for (const objectName of ['HR.EMP', '"MixedCase"', 'HR."EMP"', 'EMP;DELETE']) assert.throws(() => proposeIdeAction({ feature: 'object', objectName }, 'Developer'), /unqualified/);
   assert.deepEqual(JSON.parse(proposeIdeAction({ feature: 'sessions', instance: 2, sid: 32, serial: 0 }, 'Administrator').payload!), { instance: 2, sid: 32, serial: 0 });
   for (const args of [{ feature: 'sessions' }, { feature: 'admin' }, { feature: 'dbamanager', page: 'memory' }]) assert.throws(() => proposeIdeAction(args, 'Viewer'), /role/);
   for (const args of [{ feature: 'kill_session' }, { feature: 'object' }, { feature: 'object', objectName: 'owned-object:{"connId":"other"}' }, { feature: 'sessions', sid: 32 }, { feature: 'sessions', instance: 2, sid: -1, serial: 3 }, { feature: 'dbamanager', page: 'DROP DATABASE' }, { feature: 'worksheet', connectionId: 'other' }, { feature: 'worksheet', sql: 'DELETE FROM emp' }]) assert.throws(() => proposeIdeAction(args, 'Administrator'));

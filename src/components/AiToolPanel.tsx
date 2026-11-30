@@ -22,9 +22,10 @@ export default function AiToolPanel({ tab, children }: { tab: Tab; children: Rea
   const takeSnapshot = (task?: AiTask, question = ''): Capture => {
     const { s, tab, feature } = live.current;
     const owned = tab.kind === 'object' && tab.payload ? parseOwnedObject(tab.payload) : null;
-    let connectionId = owned?.connId ?? tab.connectionId ?? s.activeConnId;
+    const needsSelection = ['compare', 'migration', 'history', 'admin', 'repository'].includes(tab.kind);
+    let connectionId = needsSelection ? '' : owned?.connId ?? tab.connectionId ?? s.activeConnId;
     let objectName = owned ? `"${owned.owner.replace(/"/g, '""')}"."${owned.name.replace(/"/g, '""')}"` : feature.object ? tab.payload ?? '' : '';
-    let source = '', database = !['compare', 'migration', 'history', 'admin', 'repository'].includes(tab.kind);
+    let source = '', database = !needsSelection;
     const sections: Record<string, unknown> = {};
     for (const entry of [...readers.current.values()].sort((a, b) => a.priority - b.priority)) {
       const evidence = entry.read();
@@ -42,7 +43,8 @@ export default function AiToolPanel({ tab, children }: { tab: Tab; children: Rea
     register: (id, label, read, priority) => { readers.current.set(id, { label, read, priority }); return () => { readers.current.delete(id); }; },
     open: (task, question) => { setCapture(snapshotRef.current(task, question)); setOpen(true); },
   }), []);
-  const target = s.connections.find(c => c.id === (capture?.connectionId ?? s.activeConnId));
+  const ownedConnection = tab.kind === 'object' && tab.payload ? parseOwnedObject(tab.payload)?.connId : undefined;
+  const target = s.connections.find(c => c.id === (capture?.connectionId || ownedConnection || tab.connectionId || s.activeConnId));
   // Do not retain another identity's/connection's discussion when a tool follows global selection.
   const identity = JSON.stringify([s.session, s.accessRole, s.activeConnId, target?.id, target?.host, target?.port, target?.user, target?.database, target?.authMode, target?.walletId, target?.role, target?.readOnly]);
   const capturedIdentity = useRef(identity);

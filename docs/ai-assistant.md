@@ -48,6 +48,8 @@ page or a selected RAC session. Click a button to navigate on the conversation's
 connection. Suggestions never execute SQL, kill sessions, compile, copy data, deploy,
 change accounts or publish to GitHub. Proposed SQL/PLSQL opens in a fresh worksheet;
 execution retains the normal role, read-only, confirmation and transaction controls.
+Object/table/routine navigation accepts standard unqualified identifiers on the selected
+schema. For cross-schema or quoted names, ask for qualified SQL in a worksheet.
 
 ## Local setup
 
