@@ -16,6 +16,7 @@ const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.str
 const caps = { enabled: true, ready: true, model: 'local-model', databaseTools: true, detail: 'ready' };
 
 function setup(t: TestContext) {
+  localStorage.clear();
   const host = browser.document.createElement('div'); browser.document.body.append(host);
   const root = createRoot(host as unknown as HTMLElement); const opened: string[] = []; const openedTargets: (string | undefined)[] = [];
   const studio = (connection = 'db-a', role = 'Developer', status = 'connected', hostName = 'original-host') => ({
@@ -24,7 +25,7 @@ function setup(t: TestContext) {
   }) as unknown as ReturnType<typeof useStudio>;
   const render = (connection = 'db-a', role = 'Developer', status = 'connected', hostName = 'original-host') => act(async () => root.render(<StudioSnapshot value={studio(connection, role, status, hostName)}><AiAssistant source="PACKAGE demo AS END;" objectName="APP.DEMO" initialAction="document" /></StudioSnapshot>));
   const click = async (label: string) => {
-    const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label);
+    const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label || item.getAttribute('aria-label') === label);
     assert.ok(button, `Missing button: ${label}`); await act(async () => button.click());
   };
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
@@ -220,4 +221,59 @@ test('SQL proposals keep the fixed editor connection when database evidence is d
   await act(async () => (evidence as unknown as HTMLInputElement).click());
   await click('Ask'); await click('Open in worksheet');
   assert.deepEqual(openedTargets, ['fixed-editor-target']);
+});
+
+test('prompt history survives assistant remounts, searches, reuses without sending and separates accounts', async t => {
+  let chatCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('capabilities')) return Response.json(caps);
+    chatCalls++;
+    return new Response(event('delta', { text: 'PRIVATE ANSWER' }) + event('done', { outcome: 'complete' }));
+  });
+  const { host, root, studio, click } = setup(t);
+  const renderAccount = (email: string, question = '') => act(async () => root.render(<StudioSnapshot value={{ ...studio(), session: { role: 'Developer', name: email, email, accountsConfigured: true } }}><AiAssistant source="PRIVATE SOURCE" initialAction="document" objectName="APP.PKG" initialQuestion={question} /></StudioSnapshot>));
+  const input = async (label: string, value: string) => act(async () => {
+    const field = host.querySelector(`[aria-label="${label}"]`)!;
+    const prototype = field.tagName === 'TEXTAREA' ? browser.HTMLTextAreaElement.prototype : browser.HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new browser.Event('input', { bubbles: true }));
+  });
+  const question = 'Document billing package\nwith exception behavior';
+  await renderAccount('alice@example.com', question); await click('Ask');
+  assert.equal(chatCalls, 1);
+  assert.doesNotMatch([...Array(localStorage.length)].map((_, i) => localStorage.getItem(localStorage.key(i)!)).join(''), /PRIVATE SOURCE|PRIVATE ANSWER/);
+  await click('New');
+  await act(async () => root.render(null));
+  await renderAccount('alice@example.com'); await click('History (1)');
+  assert.ok(host.querySelector('[role="dialog"][aria-label="AI prompt history"]'));
+  await input('Search AI prompt history', 'unmatched'); assert.match(host.textContent!, /No matching prompts/);
+  await input('Search AI prompt history', 'APP.PKG'); assert.match(host.textContent!, /exception behavior/);
+  await click('Reuse prompt');
+  assert.equal(chatCalls, 1); assert.equal(host.querySelector('[role="dialog"]'), null);
+  assert.equal((host.querySelector('[aria-label="AI question"]') as unknown as HTMLTextAreaElement).value, question);
+  assert.equal((host.querySelector('[aria-label="AI task"]') as unknown as HTMLSelectElement).value, 'document');
+  assert.equal((host.querySelector('[aria-label="AI object name"]') as unknown as HTMLInputElement).value, 'APP.PKG');
+  await click('History (1)'); await renderAccount('bob@example.com');
+  assert.equal(host.querySelector('[role="dialog"]'), null);
+  await click('History'); assert.doesNotMatch(host.querySelector('[aria-label="Saved AI prompts"]')!.textContent!, /billing/);
+  await renderAccount('alice@example.com'); await click('History (1)'); await click('Delete');
+  assert.match(host.textContent!, /No saved prompts yet/);
+});
+
+test('prompt history records sent failures, skips invalid requests and confirms clearing', async t => {
+  let chatCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('capabilities')) return Response.json(caps);
+    chatCalls++; return Response.json({ error: 'Strata unavailable' }, { status: 503 });
+  });
+  const { host, root, studio, click } = setup(t);
+  const session = { role: 'Developer' as const, name: 'A', email: 'a@example.com', accountsConfigured: true };
+  const render = (status: string) => act(async () => root.render(<StudioSnapshot value={{ ...studio('db-a', 'Developer', status), session }}><AiAssistant initialQuestion="Explain indexes" /></StudioSnapshot>));
+  await render('idle'); await click('Ask'); await click('History');
+  assert.match(host.textContent!, /No saved prompts yet/); assert.equal(chatCalls, 0);
+  await click('Close dialog'); await render('connected'); await click('Ask');
+  assert.equal(chatCalls, 1); await click('History (1)');
+  await click('Clear history'); await click('Keep history'); assert.match(host.textContent!, /Explain indexes/);
+  await click('Clear history'); await click('Delete all prompts');
+  assert.match(host.textContent!, /No saved prompts yet/);
 });

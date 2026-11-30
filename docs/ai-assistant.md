@@ -206,6 +206,27 @@ ask narrower questions or document a package in sections if coverage is incomple
 Token limits, early stream termination, errors and cancellation are labeled on answers.
 Failed and cancelled turns are excluded from subsequent history. Token-limited answers are retained with an explicit incomplete label so you can ask to continue.
 
+### Prompt history
+
+Every AI panel has **History**, shared across AI tools for the signed-in workspace
+account in the current browser. Submitted prompts are saved newest first with their
+date, task, object name and originating view title. Search by prompt, task, object or
+view; use **Reuse prompt** to load the question, task and object into the composer for
+review. Reuse keeps the current connection and attachments and never sends a request
+until you click **Ask**. Failed or cancelled requests remain in prompt history too;
+drafts and requests blocked by frontend validation are not saved.
+
+History retains up to 100 prompts within a 240,000-character text budget. It survives
+reloads and closing AI tabs. Attached source, view snapshots, database evidence, AI
+answers and connection credentials are excluded. Text you type into a prompt is saved
+as entered, so do not include secrets. Use **Delete** for one prompt or **Clear history**
+to remove this account's saved prompts from this browser. Starting a **New** conversation
+does not clear prompt history. Browser storage is local and unencrypted; account
+separation in the UI is not a security boundary against someone with browser access.
+Without a named workspace account, history belongs to this browser's local role.
+It does not sync between browsers or devices. If storage is blocked or full, changes
+remain in memory for the current page and the assistant reports that they were not saved.
+
 Conversations and evidence stay in browser memory while their tab is open. Switching
 connections starts a fresh conversation to avoid mixing targets. Exports are explicit
 local downloads. Source/tool data is transmitted only to the configured local/private LAN Strata service; its own logging
