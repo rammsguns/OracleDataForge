@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useAiContext } from "../state/aiContext";
 import { api, type TablespaceObjectsPage } from "../utils/api";
 import { formatStorage } from "../utils/tablespaceCapacity";
 import { Btn, inputCls } from "./ui";
@@ -10,6 +11,7 @@ export default function TablespaceObjects({ connectionId, tablespace }: { connec
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [revision, refresh] = useState(0);
+  useAiContext('tablespace-objects', () => ({ connectionId, data: { tablespace, search, offset, page, error, loading } }), 30);
   useEffect(() => { setSearch(""); setOffset(0); }, [connectionId, tablespace]);
   useEffect(() => {
     let cancelled = false;

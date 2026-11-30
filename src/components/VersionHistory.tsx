@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { FileCode2, GitCommitVertical, History, RefreshCcw, RotateCcw, ScrollText } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { api, type ChangeLogEntry, type VersionFile, type VersionSummary } from "../utils/api";
 import DiffView from "./DiffView";
 import { Badge, EmptyState, Spinner } from "./ui";
@@ -32,6 +33,7 @@ export default function VersionHistory() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [versionIdx, setVersionIdx] = useState(0); // index into detail.versions, newest = last
   const [view, setView] = useState<"source" | "diff">("source");
+  useAiContext('version-history', () => ({ objectName: selected?.name ?? '', source: detail?.versions[versionIdx]?.source ?? '', data: { selected, versionIndex: versionIdx, view, error, loading, note: 'Supplied source is a saved historical version, not necessarily the current database source.' } }));
 
   const refresh = useCallback(() => {
     if (!connId) return;

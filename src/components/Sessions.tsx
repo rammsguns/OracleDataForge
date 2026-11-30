@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { RefreshCcw, Search, Users, X } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { useTabActive } from "../state/tabActivity";
 import { api, type OracleSession, type OracleSessionsReport } from "../utils/api";
 import { sessionClient } from "../utils/sessionClient";
@@ -34,7 +35,7 @@ const detailFields: [keyof OracleSession, string][] = [
   ["waitClass", "Wait class"], ["waitState", "Wait state"], ["blockingSid", "Blocking SID"],
 ];
 
-export default function Sessions() {
+export default function Sessions({ initialSession }: { initialSession?: string } = {}) {
   const active = useTabActive();
   const s = useStudio();
   const conn = s.connections.find(c => c.id === s.activeConnId);
@@ -49,12 +50,13 @@ export default function Sessions() {
   const [blockedOnly, setBlockedOnly] = useState(false);
   const [sortKey, setSortKey] = useState<GridColumnKey>("instance");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const initialKey = () => { try { const row = JSON.parse(initialSession ?? 'null'); return row && ['instance', 'sid', 'serial'].every(key => Number.isSafeInteger(row[key])) ? keyOf(row) : null; } catch { return null; } };
+  const [selectedKey, setSelectedKey] = useState<string | null>(initialKey);
   const [killing, setKilling] = useState(false);
 
   useEffect(() => {
     setReport(null);
-    setSelectedKey(null);
+    setSelectedKey(initialKey());
     setError("");
   }, [conn?.id]);
   useEffect(() => {
@@ -100,6 +102,7 @@ export default function Sessions() {
   }, [report, filter, columnFilters, thresholds, blockedOnly, sortKey, sortDirection]);
   const hasFilter = blockedOnly || Object.values(thresholds).some(value => !!value?.trim()) || !!filter.trim() || Object.values(columnFilters).some(value => !!value?.trim());
   const selected = report?.sessions.find(row => keyOf(row) === selectedKey);
+  const askAi = useAiContext('sessions', () => ({ connectionId: conn?.id, data: { capturedAt: report?.capturedAt, scope: report?.scope, selectedSession: selected, filter, columnFilters, thresholds, blockedOnly, visibleCount: rows.length, totalCount: report?.sessions.length, sessions: rows.slice(0, 25), excerpt: rows.length > 25, resourceDetailsAvailable: report?.resourceDetailsAvailable, error, loading } }), 20);
   const canKill = !!selected && !!conn && !conn.readOnly && !killing;
 
   const kill = (row: OracleSession) => {
@@ -168,6 +171,7 @@ export default function Sessions() {
         </div>
         {selected && <aside className="w-full lg:w-1/2 xl:w-[58%] min-h-0 flex-1 lg:flex-none shrink-0 border-t lg:border-t-0 lg:border-l border-bdr overflow-auto bg-panel2" aria-label="Session performance and details">
           <div className="sticky top-0 bg-panel2 border-b border-bdr p-3 flex items-center gap-2"><h3 className="font-semibold">Session performance</h3><Badge tone={selected.status === "ACTIVE" ? "ok" : "neutral"}>{selected.status}</Badge><button className="ml-auto text-mute hover:text-ink" aria-label="Close session details" onClick={() => setSelectedKey(null)}><X size={15} /></button></div>
+          <div className="px-4 py-2"><Btn variant="outline" disabled={!askAi} onClick={() => askAi?.('troubleshoot', `Investigate session ${selected.instance}:${selected.sid},${selected.serial}: waits, blocking, resource use and active SQL. Separate current evidence from hypotheses and propose next steps.`)}>Investigate session with AI</Btn></div>
           <SessionMetrics session={selected} capturedAt={report.capturedAt} available={report.resourceDetailsAvailable} />
           <SessionSqlDetails key={`${conn.id}:${keyOf(selected)}`} connId={conn.id} session={selected} capturedAt={report.capturedAt} />
           <details className="mx-4 mb-4 border border-bdr rounded-xl bg-panel">

@@ -25,6 +25,7 @@ import { useStudio } from "../state/store";
 import type { Tab, TabKind } from "../types";
 import SqlWorksheet from "./SqlWorksheet";
 import AiAssistant from "./AiAssistant";
+import AiToolPanel from "./AiToolPanel";
 import DataBrowser from "./DataBrowser";
 import ObjectEditor from "./ObjectEditor";
 import TableDesigner from "./TableDesigner";
@@ -86,11 +87,15 @@ const LAUNCHERS: { kind: TabKind; title: string; label: string }[] = [
   { kind: "repository", title: "PL/SQL Repository", label: "Repository" },
 ];
 
-const TOOL_KINDS = new Set<TabKind>(["ai", ...LAUNCHERS.map(tool => tool.kind), "run", "compile"]);
+const DOCUMENT_VIEWS = new Set<TabKind>(["worksheet", "data", "tabledesign"]);
+const TOOL_KINDS = new Set<TabKind>(["ai", ...LAUNCHERS.map(tool => tool.kind), "run", "compile", ...DOCUMENT_VIEWS]);
 const CONNECTION_TOOLS = new Set<TabKind>(["run", "erd", "perf", "dba", "dbamanager", "sessions", "deps", "versions", "compile", "joblog"]);
 function ToolContent({ tab }: { tab: Tab }) {
   switch (tab.kind) {
     case "ai": return <AiAssistant />;
+    case "worksheet": return <SqlWorksheet />;
+    case "data": return <DataBrowser table={tab.payload!} />;
+    case "tabledesign": return <TableDesigner table={tab.payload!} tabId={tab.id} />;
     case "run": return <RoutineRunner routine={tab.payload!} />;
     case "erd": return <ErDiagram />;
     case "history": return <QueryHistory />;
@@ -98,8 +103,8 @@ function ToolContent({ tab }: { tab: Tab }) {
     case "migration": return <MigrationAssistant />;
     case "compare": return <SchemaCompare />;
     case "dba": return <DbaAdvisor />;
-    case "dbamanager": return <DbaManager />;
-    case "sessions": return <Sessions />;
+    case "dbamanager": return <DbaManager initialPage={tab.payload} />;
+    case "sessions": return <Sessions initialSession={tab.payload} />;
     case "deps": return <DependencyExplorer initialObject={tab.payload} />;
     case "versions": return <VersionHistory />;
     case "compile": return <CompileInvalid payload={tab.payload ?? "schema"} />;
@@ -176,23 +181,22 @@ export default function Workspace() {
             open tab; closing the tab removes its editor from memory. */}
         {canView("object") && s.tabs.filter((tab) => tab.kind === "object").map((tab) => (
           <div key={tab.id} className="h-full min-h-0" hidden={tab.id !== active.id}>
-            <ObjectEditor object={tab.payload!} tabId={tab.id} />
+            <AiToolPanel tab={tab}><ObjectEditor object={tab.payload!} tabId={tab.id} /></AiToolPanel>
           </div>
         ))}
-        {/* Tool state lives as long as its tab. Identity/role changes discard cached
-            tool contents, and authorization is always checked against the live store. */}
-        {s.tabs.filter(tab => TOOL_KINDS.has(tab.kind) && canView(tab.kind)).map(tab => (
+        {/* AI discussions survive navigation for every document/tool. Document views
+            keep their existing unmount behavior; hidden tools use a frozen store and
+            pause polling. Identity/role changes discard cached contents. */}
+        {s.tabs.filter(tab => TOOL_KINDS.has(tab.kind) && canView(tab.kind)).map(tab => {
+          const content = !DOCUMENT_VIEWS.has(tab.kind) || tab.id === active.id ? <ToolContent tab={tab} /> : null;
+          return (
           <RetainedTool key={`${JSON.stringify(s.session)}:${s.accessRole}:${tab.id}`} active={tab.id === active.id} connectionScoped={!["compare", "migration", "dbamanager", "history", "admin", "repository"].includes(tab.kind)}>
-            {CONNECTION_TOOLS.has(tab.kind)
-              ? <ToolConnectionGate title={tab.title}><ToolContent tab={tab} /></ToolConnectionGate>
-              : <ToolContent tab={tab} />}
+            {tab.kind === "ai" ? <ToolContent tab={tab} /> : <AiToolPanel tab={tab}>{CONNECTION_TOOLS.has(tab.kind)
+              ? <ToolConnectionGate title={tab.title}>{content}</ToolConnectionGate>
+              : content}</AiToolPanel>}
           </RetainedTool>
-        ))}
-        {!canUseActive ? <EmptyState icon={<UserCog />} title="Feature unavailable for this role" hint={s.accessRole === "Analyst" ? "Analyst access is limited to browsing table data." : "Choose a feature that your current role can access."} /> : <>
-        {active.kind === "worksheet" && <SqlWorksheet key={active.id} />}
-        {active.kind === "data" && <DataBrowser table={active.payload!} />}
-        {active.kind === "tabledesign" && <TableDesigner key={active.id} table={active.payload!} tabId={active.id} />}
-        </>}
+        ); })}
+        {!canUseActive && <EmptyState icon={<UserCog />} title="Feature unavailable for this role" hint={s.accessRole === "Analyst" ? "Analyst access is limited to browsing table data." : "Choose a feature that your current role can access."} />}
       </div>
     </div>
   );

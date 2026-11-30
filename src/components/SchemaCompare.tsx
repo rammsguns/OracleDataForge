@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { ArrowRight, ArrowLeftRight, Download, GitCompareArrows, Plug, Search } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { api } from "../utils/api";
 import { compareObjectKey, deploymentScript, type CompareCatalog, type SchemaCompareResult } from "../utils/schemaCompare";
 import DiffView from "./DiffView";
@@ -66,6 +67,9 @@ export default function SchemaCompare() {
   const [scriptOutput, setScriptOutput] = useState<InstallScriptOutput>("single");
   const [scriptFile, setScriptFile] = useState("install.sql");
   const [resultSearch, setResultSearch] = useState("");
+  useAiContext('schema-comparison', () => ({ database: false, data: { sourceConnection: connections.find(c => c.id === sourceId)?.name, targetConnection: connections.find(c => c.id === targetId)?.name, sourceSchema, targetSchema, selectedTypes: [...types], selectedObjects: [...selected], selectedDetail: detailKey, pane, includeDrops, includeData, error, busy,
+    selectedDefinition: detail && { sourceDdl: detail.sourceDdl, targetDdl: detail.targetDdl, proposedScript: detail.script, warning: detail.warning, dataStatus: detail.data?.status, dataMessage: detail.data?.message },
+    comparedAt: result?.comparedAt, objects: result?.objects.map(object => ({ key: object.key, name: object.name, type: object.type, status: object.status })), note: 'Comparison spans two connections. Fresh database reads are off by default; do not substitute the globally selected connection for either side. Application data differences are not attached.' } }));
 
   const objects = useMemo(() => [...new Map((catalogs?.flatMap(c => c.objects) ?? []).map(o => [compareObjectKey(o), o])).values()]
     .sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name)), [catalogs]);

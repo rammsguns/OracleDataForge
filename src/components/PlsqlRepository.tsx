@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Check, ChevronRight, CircleDot, FileCode2, FolderGit2, GitBranch, GitCommitHorizontal, GitPullRequest, Plus, Settings2 } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { Badge, Btn, EmptyState, Field, Modal, inputCls } from "./ui";
 
 type RepoConfig = { url: string; branch: string; path: string };
@@ -41,6 +42,7 @@ export default function PlsqlRepository() {
   const [commits, setCommits] = useState<Commit[]>(() => read(COMMITS_KEY, []));
   const [settings, setSettings] = useState(false); const [adding, setAdding] = useState(false); const [message, setMessage] = useState("");
   const configured = !!config.url;
+  useAiContext('plsql-repository', () => ({ database: false, data: { configured, branch: config.branch, sourcePath: config.path, files, pendingCommitMessage: message, note: 'Repository metadata and local change notes only. No GitHub fetch, commit, push or merge is performed by AI.' } }));
   const dirty = files.filter((f) => f.state !== "Synced");
   const persistFiles = (next: SourceFile[]) => { setFiles(next); localStorage.setItem(FILES_KEY, JSON.stringify(next)); };
   const saveConfig = (next: RepoConfig) => { setConfig(next); localStorage.setItem(CONFIG_KEY, JSON.stringify(next)); s.toast("success", next.url ? "GitHub repository configured" : "Repository disconnected"); };

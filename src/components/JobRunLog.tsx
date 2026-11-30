@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, CalendarClock, FileText, RefreshCw, Search } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { useTabActive } from "../state/tabActivity";
 import { api, type JobRunOutput } from "../utils/api";
 import { durationText, filterJobRuns, jobPerformance, JOB_HISTORY_SQL, parseJobRuns, RUNNING_JOBS_SQL, type JobRun } from "../utils/jobRuns";
@@ -38,6 +39,7 @@ function JobRuns({ connId, schema, initialJob }: { connId: string; schema: strin
   const [output, setOutput] = useState<JobRunOutput | null>(null);
   const [outputError, setOutputError] = useState<string | null>(null);
   const [outputLoading, setOutputLoading] = useState(false);
+  useAiContext('scheduler-runs', () => ({ connectionId: connId, data: { schema, selectedRun: selected, output, outputError, search, status, hours, view, errors, loading, updated, running, recentRuns: history.slice(0, 20), excerpt: history.length > 20 } }));
   const requests = useRef(0);
   const outputRequests = useRef(0);
   const busy = useRef(false);

@@ -5,6 +5,50 @@ troubleshooting, Scheduler jobs, migrations, test scripts and technical document
 Use **AI** in the title bar or **Tools → AI Assistant · Strata Local**. Worksheets have
 an **AI Assistant** button; object editors have **AI · Explain / Document**.
 
+## AI in workspace tools
+
+Every workspace feature has an **Ask AI** control, including Performance, Sessions,
+DBA Manager/Advisor, table data/design, ER Diagram, dependencies, versions, invalid
+objects, routine tests, job runs, history, comparison/migration, repository and workspace
+administration. AI opens beside the tool on wide screens and fills the tool area on smaller
+screens; **Close tool AI** returns to the tool. Discussions survive switching workspace tabs.
+Opening the panel checks Strata status; inference starts only when you click **Ask**.
+
+The panel captures the selected item and already-loaded evidence when opened. Expand
+**View context** to inspect the exact snapshot or exclude it from the next request.
+**Use latest view** captures a new selection or refreshed results while keeping the
+conversation. Each question labels its snapshot time; polling does not silently replace
+the snapshot. Changing the connection, connection endpoint, identity or role clears the
+tool conversation. Context and conversations stay in memory.
+
+- **Sessions:** select a row and choose **Investigate session with AI**. The snapshot
+  includes RAC instance/SID/serial, resource statistics, cached active SQL, plan and waits
+  when loaded. AI can re-read that exact session; recycled or disconnected sessions are
+  reported as stale. Cached plans contain estimates and cumulative counters remain cumulative.
+- **Performance:** use **Tune with AI** on a slow statement, or ask about the dashboard's
+  metrics, resources, waits and storage. Missing privileges stay explicit.
+- **DBA Manager:** use **Ask AI about [section]** for the current page, including memory,
+  storage, parameters, jobs, backup/recovery, resource limits and roles/grants. AI can
+  fetch one bounded, fixed read-only catalog section at a time. These helpers follow the
+  same Administrator/Developer role gate as the corresponding IDE views.
+- **Editors/designers:** selections, unsaved source, compilation errors, explicit plans,
+  metadata and table design drafts can be explained or reviewed without replacing edits.
+- **Comparison/migration:** both source and target are labeled; fresh database evidence
+  starts off. Select the intended connection explicitly before enabling fresh reads.
+  Query history also starts with fresh reads off because history has no connection identity.
+
+Application result rows, row edit values, routine input/output values, cursor rows, account
+details and password forms are not automatically attached. Snapshots use explicitly chosen
+fields, omit secret-key fields, and are capped at 24,000 characters with visible clipping.
+Source has its separate attachment control and size limit. Review pasted SQL/source and
+job output before sharing it with your local model, as they can contain sensitive literals.
+
+AI can suggest **Open [IDE tool]** buttons for all role-permitted features, including a DBA
+page or a selected RAC session. Click a button to navigate on the conversation's original
+connection. Suggestions never execute SQL, kill sessions, compile, copy data, deploy,
+change accounts or publish to GitHub. Proposed SQL/PLSQL opens in a fresh worksheet;
+execution retains the normal role, read-only, confirmation and transaction controls.
+
 ## Local setup
 
 Run Strata with its existing model loaded. The default OpenAI-compatible API URL is

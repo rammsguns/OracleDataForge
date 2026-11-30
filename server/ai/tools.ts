@@ -1,5 +1,6 @@
 import { AiConnectionUnavailable } from './connectionAccess.ts';
 import type { ToolDefinition } from './strata.ts';
+import { managementQueries } from '../dbaManagement.ts';
 
 export type AiQuery = (sql: string, binds: Record<string, string | number>, maxRows: number) => Promise<Record<string, unknown>[]>;
 const string = { type: 'string' };
@@ -17,7 +18,13 @@ export const AI_TOOLS: ToolDefinition[] = [
   tool('performance_snapshot', 'Read top cached SQL, active sessions, waits and tablespace capacity. Cumulative since cursor load, not an interval or historical AWR/ASH. Missing grants are explicit.'),
   tool('cached_plan', 'Read a cached cursor plan and per-cursor statistics by SQL_ID. Does not execute SQL or EXPLAIN PLAN.', { sqlId: { type: 'string', pattern: '^[0-9a-z]{13}$' } }, ['sqlId']),
   tool('scheduler_jobs', 'Read visible Scheduler job definitions and recent run outcomes for the named job or % pattern.', { owner: string, pattern: string }),
+  tool('session_details', 'Read one live RAC session, its active SQL, cached plan and cumulative waits. Always supply instance, SID and serial together from the view snapshot or fresh evidence. A recycled/disconnected session is reported as stale.', { instance: { type: 'integer', minimum: 1 }, sid: { type: 'integer', minimum: 1 }, serial: { type: 'integer', minimum: 0 } }, ['instance', 'sid', 'serial']),
+  tool('dba_catalog', 'Read one DBA Manager section: instance, database, parameters, memory, SGA/PGA, storage/files, resource limits, backup/recovery, Data Pump, Scheduler, roles/grants, etc. Existing advisor task metadata only; never runs licensed advisors. Missing privileges are explicit.', { section: { type: 'string', enum: Object.keys(managementQueries) } }, ['section']),
 ];
+
+export function aiDatabaseTools(role: string): ToolDefinition[] {
+  return AI_TOOLS.filter(tool => ['Administrator', 'Developer'].includes(role) || !['session_details', 'dba_catalog', 'performance_snapshot'].includes(tool.function.name));
+}
 
 function identifier(value: unknown, fallback?: string): string {
   if (value === undefined && fallback !== undefined) return fallback;
@@ -49,6 +56,22 @@ export async function runAiTool(name: string, args: Record<string, unknown>, sch
   };
   const binds = () => ({ owner, name: object() });
   switch (name) {
+    case 'dba_catalog': {
+      if (typeof args.section !== 'string' || !Object.hasOwn(managementQueries, args.section)) throw new Error('Choose a supported DBA section.');
+      return { capturedAt: new Date().toISOString(), section: args.section, result: await rows(`DBA Manager / ${args.section}`, managementQueries[args.section as keyof typeof managementQueries], {}, 60) };
+    }
+    case 'session_details': {
+      if (!['instance', 'sid', 'serial'].every(key => Number.isSafeInteger(args[key]) && Number(args[key]) >= (key === 'serial' ? 0 : 1))) throw new Error('Supply a valid instance, SID and serial.');
+      const identity = { instance: Number(args.instance), sid: Number(args.sid), serial: Number(args.serial) };
+      const match = "s.inst_id = :instance AND s.sid = :sid AND s.serial# = :serial AND s.type = 'USER'";
+      const session = await rows('GV$SESSION exact session identity', `SELECT s.inst_id, s.sid, s.serial#, s.username, s.status, s.sql_id, s.sql_child_number, s.prev_sql_id, s.event, s.wait_class, s.state, s.seconds_in_wait, s.blocking_instance, s.blocking_session, s.module, s.action FROM gv$session s WHERE ${match}`, identity, 1);
+      if (!session.rows?.length) return { capturedAt: new Date().toISOString(), session, stale: !session.unavailable, detail: 'No current session evidence; it may have disconnected or privileges may be missing.' };
+      return { capturedAt: new Date().toISOString(), session,
+        sql: await rows('GV$SQL current cached cursor; cumulative totals', `SELECT q.sql_id, q.child_number, q.sql_text, q.executions, q.elapsed_time, q.cpu_time, q.buffer_gets, q.disk_reads FROM gv$sql q JOIN gv$session s ON q.inst_id = s.inst_id AND q.sql_id = s.sql_id AND q.child_number = s.sql_child_number WHERE ${match} AND s.status = 'ACTIVE'`, identity, 1),
+        plan: await rows('GV$SQL_PLAN current cached estimates', `SELECT p.id, p.parent_id, p.operation, p.options, p.object_owner, p.object_name, p.cardinality, p.cost, p.access_predicates, p.filter_predicates FROM gv$sql_plan p JOIN gv$session s ON p.inst_id = s.inst_id AND p.sql_id = s.sql_id AND p.child_number = s.sql_child_number WHERE ${match} AND s.status = 'ACTIVE' ORDER BY p.id`, identity, 100),
+        waits: await rows('GV$SESSION_EVENT cumulative since session start', `SELECT e.event, e.wait_class, e.total_waits, e.time_waited_micro FROM gv$session_event e JOIN gv$session s ON e.inst_id = s.inst_id AND e.sid = s.sid WHERE ${match} ORDER BY e.time_waited_micro DESC`, identity, 30),
+      };
+    }
     case 'database_overview': return {
       identity: await rows('SYS_CONTEXT / V$VERSION', "SELECT SYS_CONTEXT('USERENV','DB_NAME') AS DB_NAME, SYS_CONTEXT('USERENV','CON_NAME') AS CON_NAME, SYS_CONTEXT('USERENV','SESSION_USER') AS SESSION_USER, SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS CURRENT_SCHEMA FROM dual"),
       version: await rows('V$VERSION', 'SELECT banner FROM v$version', {}, 5),

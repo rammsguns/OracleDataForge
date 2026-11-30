@@ -5,6 +5,7 @@ import DbaAuditHistory from "./DbaAuditHistory";
 import { storageDestinations } from "../utils/storageDestinations";
 import { Database, RefreshCcw } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { useTabActive } from "../state/tabActivity";
 import { api, ConfirmRequiredError, type DbaManagementReport } from "../utils/api";
 import { memoryParameters, memorySql, storageChangeSql } from "../utils/dbaSql";
@@ -39,6 +40,7 @@ export default function DbaStorage({ page }: { page: "Storage" | "Memory" }) {
   const [lastAudit, setLastAudit] = useState("");
   const [editing, setEditing] = useState(false);
   const [dialogTab, setDialogTab] = useState<"change" | "objects">("change");
+  useAiContext('dba-storage', () => ({ source: preview, data: { page, selectedTablespace: name, selectedFile: path, proposedAction: action, parameter, scope, preview, report, error, formError, loading } }), 20);
   const fileAction = action === "resize" || action === "autoextend" || action === "maxSize";
   const tablespaceOnly = ["drop", "readOnly", "readWrite"].includes(action);
   const change = { action, name, path, mb, temporary, autoextend, nextMb, nextBytes, maxMb, deleteFiles, bigfile: action === "create" ? createBigfile : report?.sections.tablespaces?.rows.find(row => row.Name === name)?.Bigfile === "YES" };

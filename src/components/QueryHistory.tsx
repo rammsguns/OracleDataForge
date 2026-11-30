@@ -1,12 +1,14 @@
 import { useMemo, useState } from "react";
 import { CircleCheck, CircleX, Clock3, Play, Search, Star, Tag, Trash2 } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { Btn, Badge, EmptyState } from "./ui";
 
 export default function QueryHistory() {
   const s = useStudio();
   const [q, setQ] = useState("");
   const [onlyFav, setOnlyFav] = useState(false);
+  useAiContext('query-history', () => ({ database: false, data: { filter: q, favoritesOnly: onlyFav, entries: entries.slice(0, 10), matchingCount: entries.length, excerpt: entries.length > 10, note: 'Historical SQL has no recorded connection identity. Do not attribute it to the current connection.' } }));
 
   const entries = useMemo(
     () =>

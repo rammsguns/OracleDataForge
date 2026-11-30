@@ -14,6 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import {
   api,
   ConfirmRequiredError,
@@ -102,6 +103,7 @@ function LiveRoutineRunner({ connId, routine }: { connId: string; routine: strin
   const [expectation, setExpectation] = useState(mem?.expectation ?? { enabled: false, value: "", isNull: false });
   const [checkResult, setCheckResult] = useState<string | null>(mem?.checkResult ?? null);
   const [runError, setRunError] = useState<string | null>(null);
+  useAiContext('routine-runner', () => ({ connectionId: connId, objectName: routine, data: { routine, metadata: meta, selectedMember: memberKey, mode, runError, checkResult, metadataError: fetchErr, note: 'Input parameter values, output values and cursor rows are not attached.' } }));
   const resultsRef = useRef<HTMLElement>(null);
   useEffect(() => { if (result || runError) resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [result, runError]);
 

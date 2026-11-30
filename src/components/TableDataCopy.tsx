@@ -4,6 +4,7 @@ import { copyRowLimitFor, indexTableDependencies, limitedCopyCount, tableDataSel
 import type { CopyProgress } from '../utils/tableDataProgress';
 import { countInRange, parseCountBound, sameRowCount, sortTableNames, tableNameMatches, TABLE_MATCH_MODES, TABLE_SORTS, type TableMatchMode, type TableSort } from '../utils/tableListFilter';
 import { useStudio } from '../state/store';
+import { useAiContext } from '../state/aiContext';
 import { Btn, Spinner } from './ui';
 
 export default function TableDataCopy({ sourceId, targetId }: { sourceId: string; targetId: string }) {
@@ -15,6 +16,7 @@ export default function TableDataCopy({ sourceId, targetId }: { sourceId: string
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.copyTableData>> | null>(null);
   const [progress, setProgress] = useState<CopyProgress | null>(null);
   const [copying, setCopying] = useState(false);
+  useAiContext('table-data-copy', () => ({ database: false, data: { sourceId, targetId, selectedTables: roots, plan, busy, error, result, progress, copying, note: 'Copy plan and progress only. Source and target application rows are not attached.' } }), 20);
   // A finished copy's panel the user cleared; a new copy (new start time) shows again.
   const [dismissedCopy, setDismissedCopy] = useState<number | null>(null);
   const refreshProgress = async () => {

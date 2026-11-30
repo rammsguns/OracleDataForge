@@ -14,6 +14,7 @@ import {
   Users,
 } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { api, type AccessRole, type WorkspaceUser } from "../utils/api";
 import { Badge, Btn, Field, Modal, Spinner, inputCls } from "./ui";
 
@@ -84,6 +85,7 @@ export default function UserAdmin() {
   const [roleFilter, setRoleFilter] = useState<"All" | AccessRole>("All");
   const [view, setView] = useState<"users" | "audit">("users");
   const [formUser, setFormUser] = useState<WorkspaceUser | undefined | null>(null);
+  useAiContext('workspace-administration', () => ({ database: false, data: { view, roleFilter, userCount: users?.length, roleCounts: Object.fromEntries(ROLES.map(role => [role, users?.filter(user => user.role === role).length ?? 0])), error: loadError, note: 'Workspace accounts are separate from Oracle accounts. Account details and password forms are not attached.' } }));
 
   const load = () => {
     api.users().then((r) => setUsers(r.users)).catch((e: Error) => setLoadError(e.message));

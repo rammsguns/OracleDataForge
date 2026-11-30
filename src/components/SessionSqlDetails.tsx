@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useAiContext } from "../state/aiContext";
 import { api, type OracleSession, type OracleSessionDetails } from "../utils/api";
 import { formatSessionValue as fmt } from "../utils/sessionGrid";
 import { Btn, Spinner } from "./ui";
@@ -8,6 +9,7 @@ export default function SessionSqlDetails({ connId, session, capturedAt }: { con
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [revision, setRevision] = useState(0);
+  useAiContext('selected-session-sql', () => ({ connectionId: connId, source: data?.sqlText ?? '', data: { session: { instance: session.instance, sid: session.sid, serial: session.serial }, details: data, error, loading } }), 30);
   useEffect(() => {
     let cancelled = false;
     setData(null);

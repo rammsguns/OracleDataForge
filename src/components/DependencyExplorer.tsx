@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownToDot, ArrowUpFromDot, CheckCircle2, GitFork, Search, Waypoints } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { api, type DepItem, type DepsReport } from "../utils/api";
 import { Badge, Btn, EmptyState, Spinner } from "./ui";
 
@@ -94,6 +95,7 @@ export default function DependencyExplorer({ initialObject }: { initialObject?: 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<DepsReport | null>(null);
+  useAiContext('dependencies', () => ({ objectName: name, data: { name, report, error, loading } }));
   const connId = conn?.live ? conn.id : null;
   const ranInitial = useRef(false);
 

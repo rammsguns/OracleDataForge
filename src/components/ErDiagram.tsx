@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, KeyRound, Link2, Network, RefreshCcw } from "lucide-react";
 import { useStudio } from "../state/store";
+import { useAiContext } from "../state/aiContext";
 import { api, type ErdResult, type ErdTable } from "../utils/api";
 import { Btn, EmptyState, Spinner } from "./ui";
 
@@ -39,6 +40,7 @@ function LiveErd({ connId, connName }: { connId: string; connName: string }) {
   const [error, setError] = useState<string | null>(null);
   const [pos, setPos] = useState<Record<string, Pos>>({});
   const [zoom, setZoom] = useState(1);
+  useAiContext('entity-relationships', () => ({ connectionId: connId, data: { diagram: erd, error, loading } }));
   const dragging = useRef<{ name: string; dx: number; dy: number } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 

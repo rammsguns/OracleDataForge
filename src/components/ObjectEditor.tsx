@@ -9,6 +9,7 @@ import { hintForError } from "../utils/plsqlHints";
 import { Btn, Badge, Spinner, ToolbarSep, Modal } from "./ui";
 import PackageExport from "./PackageExport";
 import AiAssistant from "./AiAssistant";
+import { useAiContext } from "../state/aiContext";
 
 /** Oracle code types editable + compilable in place (BODY variants are reached via the SPEC/BODY toggle). */
 const EDITABLE = new Set(["PROCEDURE", "FUNCTION", "PACKAGE", "TRIGGER", "TYPE", "VIEW"]);
@@ -272,6 +273,9 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   const hasBody = src?.bodySource != null;
   const showingBody = hasParts && part === "body" && hasBody;
   const text = showingBody ? body : spec;
+  const askAi = useAiContext('object-editor', () => ({ connectionId: connId, objectName: [owner ?? src?.owner ?? conn?.user, object].filter(Boolean).map(name => `"${name!.replace(/"/g, '""')}"`).join('.'),
+    source: hasParts ? ['Specification (editor snapshot):', spec, 'Body (editor snapshot):', body].join('\n\n') : text,
+    data: { object, type, activePart: part, dirty, compilation: panel, error: fetchErr ?? src?.error, note: 'Source includes unsaved editor changes.' } }));
   // Oracle-maintained schemas (SYS, SYSTEM, XDB…) are viewers only: nothing else in the
   // tree distinguishes SYS.STANDARD from your own package, and recompiling a dictionary
   // object can leave the instance unusable. The backend refuses these too.
@@ -500,7 +504,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
           )}
         </div>
         <ToolbarSep />
-        <Btn variant="outline" onClick={() => setAiOpen(open => !open)}>AI · Explain / Document</Btn>
+        <Btn variant="outline" onClick={() => askAi ? askAi('document') : setAiOpen(open => !open)}>AI · Explain / Document</Btn>
         <FileCode2 size={16} className="text-accent" />
         <h2 className="font-mono font-semibold text-[14px]">{object}</h2>
         <Badge tone="accent">{effType ?? "…"}</Badge>
