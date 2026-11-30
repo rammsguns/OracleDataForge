@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Activity, AlignLeft, Database, FileCode2, FilePlus2, FolderOpen, GitBranch, GitCompareArrows, History, Info, Keyboard, Network, PanelLeft, Plus, RefreshCw, Save, Settings2, ShieldCheck, Users } from "lucide-react";
+import { Bot, Activity, AlignLeft, Database, FileCode2, FilePlus2, FolderOpen, GitBranch, GitCompareArrows, History, Info, Keyboard, Network, PanelLeft, Plus, RefreshCw, Save, Settings2, ShieldCheck, Users } from "lucide-react";
 import { useStudio } from "../state/store";
 import type { TabKind } from "../types";
 import { download } from "../utils/sql";
@@ -56,6 +56,7 @@ export default function DesktopMenu({ onAbout, onShortcuts, onAccount }: Props) 
       { label: "Schema Compare", icon: <GitCompareArrows />, action: tool("compare", "Schema Compare"), disabled: !fullAccess },
     ] },
     { label: "Tools", items: [
+      { label: "AI Assistant · Strata Local", icon: <Bot />, action: tool("ai", "AI Assistant") },
       { label: "Database Administration", icon: <Database />, action: tool("dbamanager", "DBA Manager"), disabled: !fullAccess },
       { label: "Monitor Sessions", icon: <Users />, action: tool("sessions", "Sessions"), disabled: !fullAccess },
       { label: "Job Run Log", icon: <History />, action: tool("joblog", "Job Run Log"), disabled: !fullAccess },

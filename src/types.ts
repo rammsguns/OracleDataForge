@@ -89,6 +89,7 @@ export interface HistoryEntry {
 }
 
 export type TabKind =
+  | "ai"
   | "worksheet"
   | "data"
   | "object"

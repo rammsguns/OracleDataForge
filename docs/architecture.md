@@ -363,3 +363,7 @@ Package and type metadata includes specifications and optional bodies, executed 
 order as one logical picker item. Compilation checks include PACKAGE BODY and TYPE BODY,
 so a valid specification cannot hide an invalid body. Types use CREATE OR REPLACE without
 DROP or FORCE fallback; dependent types or tables may prevent replacement.
+
+## Native AI assistant
+
+`server/ai/` implements a Strata-only, streaming, tool-calling assistant. Requests use the existing authenticated same-origin API and selected Oracle connection. The provider URL is constrained to local Strata, redirects are refused, and calls share a bounded serial queue. Model tools select fixed, bound metadata queries, use independent Oracle sessions and never execute generated SQL. `AiAssistant` is available as a retained workspace tool and within worksheets/object editors; answers and evidence stay in memory, and documents export as Markdown. See [AI assistant](ai-assistant.md) for roles, configuration, limits and upstream attribution.

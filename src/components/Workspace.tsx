@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
   Activity,
+  Bot,
   Clock3,
   Columns3,
   FileCode2,
@@ -23,8 +24,7 @@ import {
 import { useStudio } from "../state/store";
 import type { Tab, TabKind } from "../types";
 import SqlWorksheet from "./SqlWorksheet";
-import AssistPanel from "./AssistPanel";
-import { useHarnessEnabled } from "../utils/useHarnessEnabled";
+import AiAssistant from "./AiAssistant";
 import DataBrowser from "./DataBrowser";
 import ObjectEditor from "./ObjectEditor";
 import TableDesigner from "./TableDesigner";
@@ -48,6 +48,7 @@ import ToolConnectionGate from "./ToolConnectionGate";
 import { EmptyState } from "./ui";
 
 const TAB_ICON: Record<TabKind, React.ReactNode> = {
+  ai: <Bot size={12} />,
   worksheet: <Terminal size={12} />,
   data: <Table2 size={12} />,
   object: <FileCode2 size={12} />,
@@ -85,10 +86,11 @@ const LAUNCHERS: { kind: TabKind; title: string; label: string }[] = [
   { kind: "repository", title: "PL/SQL Repository", label: "Repository" },
 ];
 
-const TOOL_KINDS = new Set<TabKind>([...LAUNCHERS.map(tool => tool.kind), "run", "compile"]);
+const TOOL_KINDS = new Set<TabKind>(["ai", ...LAUNCHERS.map(tool => tool.kind), "run", "compile"]);
 const CONNECTION_TOOLS = new Set<TabKind>(["run", "erd", "perf", "dba", "dbamanager", "sessions", "deps", "versions", "compile", "joblog"]);
 function ToolContent({ tab }: { tab: Tab }) {
   switch (tab.kind) {
+    case "ai": return <AiAssistant />;
     case "run": return <RoutineRunner routine={tab.payload!} />;
     case "erd": return <ErDiagram />;
     case "history": return <QueryHistory />;
@@ -109,7 +111,6 @@ function ToolContent({ tab }: { tab: Tab }) {
 }
 
 export default function Workspace() {
-  const harnessEnabled = useHarnessEnabled();
   const s = useStudio();
   const active = s.tabs.find((t) => t.id === s.activeTabId) ?? s.tabs[0];
   const activeTabRef = useRef<HTMLDivElement>(null);
@@ -118,12 +119,11 @@ export default function Workspace() {
   }, [active.id]);
   const fullAccess = s.accessRole === "Administrator" || s.accessRole === "Developer";
   const viewerTabs: TabKind[] = ["worksheet", "data", "object", "history", "deps", "versions"];
-  const canView = (kind: TabKind) => fullAccess || (s.accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
+  const canView = (kind: TabKind) => kind === "ai" || fullAccess || (s.accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
   const canUseActive = canView(active.kind);
 
   return (
     <div className="desktop-workspace flex flex-col h-full min-w-0 bg-panel">
-      {harnessEnabled && s.accessRole === "Analyst" && <AssistPanel key={JSON.stringify(s.session)} text="" selection="" connectionId={s.activeConnId} schema="" editorId="analyst-documentation" onApply={() => {}} />}
       {/* Open documents have their own scrollable strip. */}
       <div className="desktop-document-tabs flex items-stretch border-b border-bdr bg-bg shrink-0 overflow-x-auto" role="tablist" aria-label="Workspace tabs">
         {s.tabs.map((t) => (

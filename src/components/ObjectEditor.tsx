@@ -8,6 +8,7 @@ import { editKey, getEdits, setEdits } from "../utils/editBuffers";
 import { hintForError } from "../utils/plsqlHints";
 import { Btn, Badge, Spinner, ToolbarSep, Modal } from "./ui";
 import PackageExport from "./PackageExport";
+import AiAssistant from "./AiAssistant";
 
 /** Oracle code types editable + compilable in place (BODY variants are reached via the SPEC/BODY toggle). */
 const EDITABLE = new Set(["PROCEDURE", "FUNCTION", "PACKAGE", "TRIGGER", "TYPE", "VIEW"]);
@@ -99,6 +100,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   const [saveConflict, setSaveConflict] = useState<string | null>(null);
   const [editorId] = useState(() => "editor_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2));
   const [loaded, setLoaded] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
   const [propertiesLoading, setPropertiesLoading] = useState(false);
@@ -498,6 +500,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
           )}
         </div>
         <ToolbarSep />
+        <Btn variant="outline" onClick={() => setAiOpen(open => !open)}>AI · Explain / Document</Btn>
         <FileCode2 size={16} className="text-accent" />
         <h2 className="font-mono font-semibold text-[14px]">{object}</h2>
         <Badge tone="accent">{effType ?? "…"}</Badge>
@@ -528,6 +531,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
         )}
       </div>
 
+      {aiOpen && <AiAssistant compact connectionId={connId} objectName={[owner ?? src?.owner ?? conn?.user, object].filter(Boolean).join(".")} source={hasParts ? ["Specification (editor snapshot):", spec, "Body (editor snapshot):", body].join("\n\n") : text} initialAction="document" />}
       {/* editor */}
       {!loaded ? (
         <div className="p-4">

@@ -1,0 +1,134 @@
+import type { AiConfig } from "./config.ts";
+import { strataHeaders } from "./config.ts";
+
+export interface ToolCall { id: string; type: "function"; function: { name: string; arguments: string } }
+export interface Message { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string }
+export interface ToolDefinition { type: "function"; function: { name: string; description: string; parameters: Record<string, unknown> } }
+export interface Completion { message: Message; limited: boolean }
+
+/** One queue shared by status checks and all conversations on this backend. */
+export class StrataQueue {
+  private active = false;
+  private waiting: { start: () => void; cancel: () => void }[] = [];
+  async run<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+    signal.throwIfAborted();
+    if (this.waiting.length >= 8) throw new Error("Strata is busy. Try again after another request finishes.");
+    await new Promise<void>((resolve, reject) => {
+      const entry = {
+        start: () => { signal.removeEventListener("abort", entry.cancel); this.active = true; resolve(); },
+        cancel: () => { this.waiting = this.waiting.filter(item => item !== entry); reject(signal.reason); },
+      };
+      if (!this.active) entry.start();
+      else { this.waiting.push(entry); signal.addEventListener("abort", entry.cancel, { once: true }); }
+    });
+    try { signal.throwIfAborted(); return await work(); }
+    finally { this.active = false; this.waiting.shift()?.start(); }
+  }
+}
+const queue = new StrataQueue();
+
+async function boundedJson(response: Response): Promise<unknown> {
+  const body = await boundedText(response, 1048576);
+  try { return JSON.parse(body); } catch { throw new Error("Strata returned invalid JSON."); }
+}
+async function boundedText(response: Response, max: number): Promise<string> {
+  if (!response.body) throw new Error("Strata returned an empty response.");
+  const reader = response.body.getReader(); let size = 0; let text = ""; const decoder = new TextDecoder();
+  try {
+    while (true) {
+      const part = await reader.read(); if (part.done) break;
+      size += part.value.byteLength;
+      if (size > max) throw new Error("Strata response exceeded the response limit.");
+      text += decoder.decode(part.value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+}
+
+export class StrataClient {
+  constructor(readonly config: AiConfig, private readonly transport: typeof fetch = fetch) {}
+
+  private async request(path: string, signal: AbortSignal, init: RequestInit = {}): Promise<Response> {
+    const response = await this.transport(`${this.config.baseUrl}${path}`, {
+      ...init, signal, redirect: "error", headers: { ...await strataHeaders(this.config), ...init.headers },
+    });
+    if (!response.ok) { await response.body?.cancel(); throw new Error(`Strata returned HTTP ${response.status}. Check its loaded model and local authentication.`); }
+    return response;
+  }
+
+  async listModels(signal: AbortSignal): Promise<string[]> {
+    return queue.run(signal, async () => {
+      const healthResponse = await this.transport(new URL("/health", this.config.baseUrl), {
+        signal, redirect: "error", headers: await strataHeaders(this.config),
+      });
+      if (!healthResponse.ok) { await healthResponse.body?.cancel(); throw new Error("Local Strata health check failed."); }
+      const health = await boundedJson(healthResponse) as { status?: string; loaded?: boolean; model_loaded?: boolean };
+      if (!health || health.loaded === false || health.model_loaded === false || !["ok", "healthy", "loaded"].includes(health.status ?? "")) {
+        throw new Error("Strata is unloaded or not ready. Load the model in Strata and refresh status.");
+      }
+      const models = await boundedJson(await this.request("/models", signal)) as { data?: { id: string }[] };
+      const ids = models?.data?.map(model => model.id).filter(id => typeof id === "string" && id.length > 0) ?? [];
+      return [...new Set(ids)];
+    });
+  }
+
+  async ready(signal: AbortSignal): Promise<string> {
+    const ids = await this.listModels(signal);
+    if (this.config.model) {
+      if (!ids.includes(this.config.model)) throw new Error("The configured model is not loaded in local Strata.");
+      return this.config.model;
+    }
+    if (ids.length !== 1) throw new Error("Select the loaded model in AI Settings.");
+    return ids[0];
+  }
+
+  async complete(model: string, messages: Message[], tools: ToolDefinition[], signal: AbortSignal, delta: (text: string) => void): Promise<Completion> {
+    return queue.run(signal, async () => {
+      const response = await this.request("/chat/completions", signal, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model, messages, stream: true, temperature: 0.15, max_tokens: this.config.maxTokens,
+          reasoning_effort: "low", ...(tools.length ? { tools, tool_choice: "auto", parallel_tool_calls: false } : {}) }),
+      });
+      if (!response.body) throw new Error("Strata returned no response stream.");
+      const reader = response.body.getReader(); const decoder = new TextDecoder();
+      let pending = "", text = "", bytes = 0, finished = false, limited = false;
+      const calls = new Map<number, ToolCall>();
+      const consume = (block: string) => {
+        const data = block.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
+        if (!data) return;
+        if (data === "[DONE]") { finished = true; return; }
+        const payload = JSON.parse(data);
+        if (payload.error) throw new Error("Strata could not complete this request.");
+        const choice = payload.choices?.[0]; if (!choice) return;
+        if (choice.finish_reason) { finished = true; limited = choice.finish_reason === "length"; }
+        const chunk = choice.delta;
+        if (typeof chunk?.content === "string") { text += chunk.content; delta(chunk.content); }
+        for (const part of chunk?.tool_calls ?? []) {
+          if (!Number.isInteger(part.index) || part.index < 0 || part.index > 15) throw new Error("Invalid Strata tool response.");
+          const call = calls.get(part.index) ?? { id: "", type: "function" as const, function: { name: "", arguments: "" } };
+          if (part.id) call.id = part.id;
+          if (typeof part.function?.name === "string") call.function.name += part.function.name;
+          if (typeof part.function?.arguments === "string") call.function.arguments += part.function.arguments;
+          calls.set(part.index, call);
+        }
+      };
+      try {
+        while (true) {
+          const { done, value } = await reader.read(); if (done) break;
+          bytes += value.byteLength;
+          if (bytes > 2 * 1024 * 1024) throw new Error("Strata response exceeded the response limit.");
+          pending += decoder.decode(value, { stream: true });
+          let boundary: RegExpExecArray | null;
+          while ((boundary = /\r?\n\r?\n/.exec(pending))) {
+            consume(pending.slice(0, boundary.index)); pending = pending.slice(boundary.index + boundary[0].length);
+          }
+        }
+        pending += decoder.decode(); if (pending.trim()) consume(pending);
+        if (!finished) throw new Error("Strata stream ended before completion. The displayed answer is incomplete.");
+        if ([...calls.values()].some(call => !call.id || !call.function.name)) throw new Error("Strata returned an incomplete tool call.");
+        if (!text.trim() && !calls.size) throw new Error("Strata returned no answer. Try a narrower question.");
+        return { message: { role: "assistant", content: text || null, ...(calls.size ? { tool_calls: [...calls.values()] } : {}) }, limited };
+      } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+    });
+  }
+}

@@ -6,12 +6,12 @@ these are deliberate scope decisions, accepted trade-offs, and honest edges.
 Numeric caps are listed in [performance.md](performance.md); this document covers functional
 limits.
 
-## Deliberately absent
+## Availability and scope
 
 Verified against the source, not just the README:
 
-- **No AI, model provider, or assistant of any kind.** No such code exists anywhere in `src/`
-  or `server/`.
+- **AI requires local Strata.** SQL/PLSQL assistance, evidence tools and Markdown documents are available, but live use requires a loaded, tool-capable Strata model on the backend machine. Generated answers need review; large or wrapped source can limit documentation coverage. See [AI assistant](ai-assistant.md).
+
 - **No database engine except Oracle.** `Engine` is a single-member type and the server
   rejects anything else outright: *"Only Oracle Database connections are supported"*.
 - **No demo or sample data.** Removed deliberately — the Performance Monitor comment explains

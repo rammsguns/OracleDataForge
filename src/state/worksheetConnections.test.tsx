@@ -53,6 +53,11 @@ test('worksheets inherit, independently select, restore and persist their connec
     assert.equal(studio.activeConnId, 'b');
     await act(async () => studio.setActiveTabId(first));
     assert.equal(studio.activeConnId, 'a');
+    await act(async () => studio.openSqlWorksheet('SELECT 1 FROM dual', 'AI proposal', 'b'));
+    assert.equal(studio.activeConnId, 'b');
+    assert.equal(studio.sql, 'SELECT 1 FROM dual');
+    await act(async () => studio.setActiveTabId(first));
+    assert.equal(studio.activeConnId, 'a');
   } finally {
     await act(async () => root.unmount());
     host.remove();

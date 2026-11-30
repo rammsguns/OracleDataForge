@@ -1,0 +1,142 @@
+import { useEffect, useRef, useState } from 'react';
+import { Bot, Copy, Download, FileText, RefreshCw, Send, Settings, Square, Trash2 } from 'lucide-react';
+import { useStudio } from '../state/store';
+import { AI_TASKS, aiHistory, conversationMarkdown, type AiTask, type AiTurn } from '../utils/ai';
+import { sseParser } from '../utils/assist';
+import { copyText } from '../utils/clipboard';
+import { download } from '../utils/sql';
+import { Btn, inputCls } from './ui';
+import AiMarkdown from './AiMarkdown';
+import AiSettings from './AiSettings';
+
+interface Capabilities { enabled: boolean; ready: boolean; model?: string; detail: string; databaseTools: boolean }
+interface Props { compact?: boolean; source?: string; objectName?: string; connectionId?: string; initialAction?: AiTask }
+let turnSequence = 0;
+export default function AiAssistant({ compact = false, source = '', objectName = '', connectionId, initialAction = 'chat' }: Props) {
+  const s = useStudio();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [caps, setCaps] = useState<Capabilities | null>(null);
+  const [action, setAction] = useState<AiTask>(initialAction);
+  const [question, setQuestion] = useState('');
+  const [object, setObject] = useState(objectName);
+  const [attachSource, setAttachSource] = useState(!!source && source.length <= 64000);
+  const [useDatabase, setUseDatabase] = useState(s.accessRole !== 'Analyst');
+  const [turns, setTurns] = useState<AiTurn[]>([]);
+  const [busy, setBusy] = useState(false), [status, setStatus] = useState(''), [error, setError] = useState('');
+  const [checking, setChecking] = useState(false);
+  const controller = useRef<AbortController | null>(null);
+  const statusController = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const mounted = useRef(false);
+  const proposalConnectionId = connectionId ?? s.activeConnId;
+  const targetId = s.accessRole === 'Analyst' || !useDatabase ? '' : proposalConnectionId;
+  const target = s.connections.find(item => item.id === proposalConnectionId);
+  const scope = JSON.stringify([proposalConnectionId, target?.host, target?.port, target?.user, target?.database, target?.authMode, target?.walletId, target?.role, target?.readOnly, s.accessRole, s.session]);
+  const scopeRef = useRef(scope); scopeRef.current = scope;
+  const refresh = async () => {
+    statusController.current?.abort(); const abort = new AbortController(); statusController.current = abort;
+    setChecking(true);
+    try {
+      const response = await fetch('/api/ai/capabilities', { signal: abort.signal });
+      if (!response.ok) throw new Error(`AI status HTTP ${response.status}`);
+      const result = await response.json(); if (!abort.signal.aborted) setCaps(result);
+    } catch (cause) { if (!abort.signal.aborted) setError((cause as Error).message); }
+    finally { if (!abort.signal.aborted) setChecking(false); }
+  };
+  useEffect(() => { mounted.current = true; void refresh(); return () => { mounted.current = false; controller.current?.abort(); statusController.current?.abort(); }; }, []);
+  useEffect(() => {
+    controller.current?.abort(); controller.current = null;
+    setTurns([]); setBusy(false); setStatus(''); setError('');
+  }, [scope]);
+  useEffect(() => {
+    const area = scrollRef.current;
+    if (area && area.scrollHeight - area.scrollTop - area.clientHeight < 200) area.scrollTop = area.scrollHeight;
+  }, [turns, status]);
+  const updateTurn = (id: string, update: (turn: AiTurn) => AiTurn) => setTurns(previous => previous.map(turn => turn.id === id ? update(turn) : turn));
+  const ask = async () => {
+    if (busy || !caps?.ready) return;
+    const includeSource = attachSource && source.length <= 64000;
+    const prompt = question.trim() || (action === 'document' ? `Document ${object || 'the supplied source'} in detail.` : AI_TASKS.find(task => task.id === action)!.hint);
+    if (!question.trim() && !object.trim() && !(includeSource && source)) { setError('Enter a question, object name, or attach source.'); return; }
+    if (useDatabase && s.accessRole !== 'Analyst' && !targetId) { setError('Select a connection or turn off database evidence for a general question.'); return; }
+    if (targetId && target?.status !== 'connected') { setError('Reconnect the selected connection before requesting database evidence, or turn off Database evidence for general help.'); return; }
+    const abort = new AbortController(); controller.current = abort; const requestScope = scope;
+    const id = `ai-${++turnSequence}`;
+    const history = aiHistory(turns);
+    setTurns(previous => [...previous, { id: `${id}-user`, role: 'user', content: `[${AI_TASKS.find(task => task.id === action)!.label}] ${prompt}${object ? `\nObject: ${object}` : ''}${includeSource && source ? '\n(Selected source attached)' : ''}` }, { id, role: 'assistant', content: '', state: 'streaming', evidence: [] }]);
+    setBusy(true); setError(''); setStatus('Waiting for local Strata…'); setQuestion('');
+    let terminal = false;
+    try {
+      const response = await fetch('/api/ai/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
+        body: JSON.stringify({ action, question: prompt, connectionId: targetId, objectName: object, source: includeSource ? source : '', history }),
+      });
+      if (!response.ok) { const payload = await response.json().catch(() => ({})); throw new Error(payload.error ?? `AI HTTP ${response.status}`); }
+      if (!response.body) throw new Error('AI returned no response stream.');
+      const feed = sseParser(({ event, data }) => {
+        if (abort.signal.aborted || scopeRef.current !== requestScope || !mounted.current) return;
+        if (event === 'start') setStatus(`Answering with ${String(data.model)}…`);
+        if (event === 'status') setStatus(String(data.text));
+        if (event === 'delta') updateTurn(id, turn => ({ ...turn, content: turn.content + String(data.text ?? '') }));
+        if (event === 'tool') setStatus(`Reading ${String(data.name).replace(/_/g, ' ')}…`);
+        if (event === 'evidence') updateTurn(id, turn => ({ ...turn, evidence: [...turn.evidence ?? [], { name: String(data.name), content: String(data.content) }] }));
+        if (event === 'error') { terminal = true; setError(String(data.message)); updateTurn(id, turn => ({ ...turn, state: 'error' })); }
+        if (event === 'done') { terminal = true; updateTurn(id, turn => ({ ...turn, state: data.outcome === 'complete' ? 'complete' : 'incomplete' })); if (data.detail) setError(String(data.detail)); }
+      });
+      const reader = response.body.getReader(), decoder = new TextDecoder();
+      try { while (true) { const part = await reader.read(); if (part.done) break; feed(decoder.decode(part.value, { stream: true })); } feed(decoder.decode()); }
+      finally { reader.releaseLock(); }
+      if (!abort.signal.aborted && !terminal) throw new Error('The response ended early. This answer is incomplete.');
+    } catch (cause) {
+      if (!abort.signal.aborted && mounted.current && scopeRef.current === requestScope) { setError((cause as Error).message); updateTurn(id, turn => ({ ...turn, state: 'error' })); }
+    } finally {
+      if (controller.current === abort && mounted.current) { controller.current = null; setBusy(false); setStatus(''); }
+    }
+  };
+  const cancel = () => {
+    controller.current?.abort(); controller.current = null; setBusy(false); setStatus('Cancelled');
+    setTurns(previous => previous.map(turn => turn.state === 'streaming' ? { ...turn, state: 'cancelled' } : turn));
+  };
+  const openCode = s.accessRole === 'Analyst' ? undefined : (code: string) => {
+    // Generated code enters a fresh worksheet and keeps its ordinary execution guards.
+    s.openSqlWorksheet(code, 'AI proposal', proposalConnectionId || undefined);
+    s.toast('info', 'AI proposal opened in a new worksheet. Review before running.');
+  };
+  const exportDocument = (turn: AiTurn) => download(`${(object || 'oracle-documentation').replace(/[^\w.-]/g, '_')}.md`, turn.content);
+  return <section aria-label="AI assistant" className={`flex flex-col min-w-0 bg-panel text-soft ${compact ? 'border-b border-bdrsoft max-h-[62vh] min-h-64 shrink-0' : 'h-full'}`}>
+    {settingsOpen && <AiSettings onClose={() => setSettingsOpen(false)} onSaved={() => { setCaps(null); void refresh(); s.toast("success", "AI settings saved"); }} />}
+    <header className="flex flex-wrap items-center gap-2 border-b border-bdrsoft p-3 shrink-0">
+      <Bot size={18} className="text-accenthi" /><strong className="text-ink">AI Assistant</strong><span className="rounded-full bg-accentdim text-accenthi px-2 py-0.5 text-[10px]">Strata Local</span>
+      <span className={`h-2 w-2 rounded-full ${caps?.ready ? 'bg-ok' : 'bg-warn'}`} title={caps?.ready ? 'Ready' : 'Unavailable'} />
+      <span className="text-[11px] text-mute break-all">{caps?.model}</span>
+      <div className="ml-auto flex flex-wrap gap-1">{s.accessRole === 'Administrator' && <Btn disabled={busy} onClick={() => setSettingsOpen(true)} title="AI Settings"><Settings size={12} />Settings</Btn>}<Btn disabled={busy || checking} onClick={() => void refresh()} title="Refresh AI status"><RefreshCw size={12} />{checking ? 'Checking…' : 'Status'}</Btn>
+        <Btn disabled={!turns.length || busy} onClick={() => download('oracle-ai-conversation.md', conversationMarkdown(turns, target?.name ?? ''))} title="Export conversation"><Download size={12} />Export</Btn>
+        <Btn disabled={busy || !turns.length} onClick={() => { setTurns([]); setError(''); }} title="New conversation"><Trash2 size={12} />New</Btn></div>
+    </header>
+    {!caps?.ready && <div className="p-3 bg-panel2 text-[12px] border-b border-bdrsoft" role="status">{caps?.detail ?? 'Checking local Strata…'}<p className="text-mute mt-1">{s.accessRole === 'Administrator' ? 'Open Settings to configure the Strata API URL, API key and model.' : 'Ask a workspace administrator to check AI Settings.'}</p></div>}
+    <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-bdrsoft text-[11px] shrink-0">
+      <label className="flex gap-1.5 items-center"><input type="checkbox" checked={useDatabase && s.accessRole !== 'Analyst'} disabled={busy || s.accessRole === 'Analyst'} onChange={e => setUseDatabase(e.target.checked)} />Database evidence</label>
+      {useDatabase && s.accessRole !== 'Analyst' && <select aria-label="AI connection" className="bg-panel2 rounded border border-bdr px-2 py-1 max-w-60" value={connectionId ?? s.activeConnId} disabled={busy || !!connectionId} onChange={e => s.setActiveConnId(e.target.value)}><option value="">Select connection</option>{s.connections.map(connection => <option key={connection.id} value={connection.id}>{connection.name}</option>)}</select>}
+      <span className="text-mute">{s.accessRole === 'Analyst' ? 'General questions and supplied text · no database tools' : 'Metadata and source reads · scripts open for review'}</span>
+    </div>
+    <div ref={scrollRef} className="overflow-y-auto overflow-x-hidden min-h-16 flex-1 p-3 space-y-4" aria-label="AI conversation" aria-busy={busy}>
+      {!turns.length && <div className="max-w-3xl mx-auto py-3 space-y-3"><p className="font-semibold text-ink">What would you like to work on?</p><p className="text-[12px] text-mute">Ask about your database, build PL/SQL, investigate a slow query, or create a package document with API details and dependencies.</p><div className="flex flex-wrap gap-2">{AI_TASKS.filter(task => task.id !== 'chat').map(task => <Btn key={task.id} variant="outline" onClick={() => setAction(task.id)}>{task.label}</Btn>)}</div></div>}
+      {turns.map(turn => <article key={turn.id} className={`max-w-5xl mx-auto rounded-lg p-3 min-w-0 ${turn.role === 'user' ? 'bg-panel3 border border-bdrsoft' : 'bg-panel2'}`} aria-label={turn.role === 'user' ? 'Your question' : 'AI response'}>
+        <div className="flex flex-wrap gap-2 items-center mb-2 text-[11px] text-mute"><strong className="text-accenthi">{turn.role === 'user' ? 'You' : 'Strata Local'}</strong>{turn.state && turn.state !== 'complete' && <span>{turn.state}</span>}
+          {turn.role === 'assistant' && turn.content && turn.state !== 'streaming' && <div className="ml-auto flex gap-1"><Btn onClick={() => void copyText(turn.content).then(() => s.toast('success', 'Answer copied')).catch(() => s.toast('error', 'Could not copy answer'))}><Copy size={11} />Copy</Btn><Btn onClick={() => exportDocument(turn)}><FileText size={11} />Save .md</Btn></div>}</div>
+        <AiMarkdown text={turn.content} onCode={openCode} disabled={busy || turn.state !== 'complete'} />
+        {!!turn.evidence?.length && <details className="mt-3 text-[11px]"><summary className="cursor-pointer text-mute">Database evidence · {turn.evidence.length} reads</summary>{turn.evidence.map((item, i) => <details key={i} className="mt-2"><summary className="cursor-pointer">{item.name}</summary><pre className="whitespace-pre-wrap break-all max-h-56 overflow-auto bg-bg p-2">{item.content}</pre></details>)}</details>}
+      </article>)}
+    </div>
+    <div className="border-t border-bdrsoft p-3 space-y-2 shrink-0 bg-panel2">
+      <div className="flex flex-wrap gap-2"><select aria-label="AI task" className="rounded border border-bdr bg-panel px-2 py-1 text-[12px] max-w-full" value={action} disabled={busy} onChange={e => setAction(e.target.value as AiTask)}>{AI_TASKS.map(task => <option key={task.id} value={task.id}>{task.label}</option>)}</select>
+        <input aria-label="AI object name" className={`${inputCls} flex-1 min-w-32`} value={object} maxLength={300} disabled={busy} onChange={e => setObject(e.target.value)} placeholder="Optional object: SCHEMA.PACKAGE_NAME" />
+        {!!source && <label className="text-[11px] flex items-center gap-1"><input type="checkbox" disabled={busy || source.length > 64000} checked={attachSource && source.length <= 64000} onChange={e => setAttachSource(e.target.checked)} />{source.length > 64000 ? 'Source too large; use stored-source tools' : `Attach source (${source.length.toLocaleString()} chars)`}</label>}
+      </div>
+      <div className="flex gap-2 items-end"><textarea aria-label="AI question" value={question} maxLength={12000} disabled={busy} onChange={e => setQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void ask(); } }} placeholder={AI_TASKS.find(task => task.id === action)!.hint} rows={compact ? 2 : 3} className={`${inputCls} flex-1 resize-y min-h-14 max-h-48`} />
+        {busy ? <Btn variant="outline" onClick={cancel}><Square size={12} />Stop</Btn> : <Btn variant="primary" disabled={!caps?.ready} onClick={() => void ask()}><Send size={12} />Ask</Btn>}</div>
+      <div role="status" className="text-[11px] text-mute">{status || 'Ctrl+Enter to send · Conversations stay in memory until this tab closes.'}</div>
+      {error && <p role="alert" className="text-[12px] text-err break-words">{error}</p>}
+    </div>
+  </section>;
+}

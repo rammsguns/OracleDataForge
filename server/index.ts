@@ -13,9 +13,8 @@ import { readDbmsOutput, withDbmsOutput, type DbmsOutput } from "./dbmsOutput.ts
 import { appendDbaAudit, readDbaAudit } from "./dbaAudit.ts";
 import { storageChangeSql, type StorageChange } from "../src/utils/dbaSql.ts";
 import { selectManagementQueries } from "./dbaManagement.ts";
-import { HarnessAdapter, type AssistRequest, type ContextAttachment, type DataForgeActor } from "./harness/adapter.ts";
-import { readConfig, type HarnessIntegrationConfig } from "./harness/config.ts";
-import { registerHarnessRoutes } from "./harness/routes.ts";
+import { AiConnectionAccess, AiConnectionUnavailable } from "./ai/connectionAccess.ts";
+import { registerAiRoutes } from "./ai/routes.ts";
 import { globalSessionsSql, localSessionsSql, globalConnectInfoSql, localConnectInfoSql, killSessionSql, sessionIdentifier, sessionResourcesSql, sessionResourceStats } from "./oracleSessions.ts";
 import compression from "compression";
 import { AuthConcurrency } from "./authConcurrency.ts";
@@ -181,6 +180,7 @@ interface QueryOutcome extends Partial<DbmsOutput> {
 
 // Connection registry, persisted with AES-256-GCM when DATAFORGE_ENCRYPTION_KEY is set.
 const registry = new Map<string, LiveConnection>();
+const aiConnections = new AiConnectionAccess();
 let seq = 1;
 
 const DATA_DIR = path.resolve(import.meta.dirname, "../data");
@@ -528,6 +528,7 @@ function wouldOrphanAdministrators(targetId: string, roleOverride?: Role, status
  * uses it to tell "disconnected" from "already disconnected".
  */
 async function closePools(c: LiveConnection): Promise<boolean> {
+  aiConnections.disconnect(c);
   let wasOpen = await worksheetSessions.closeDatabase(c.id);
   if (c.oraPool) {
     wasOpen = true;
@@ -954,16 +955,21 @@ async function getOraPool(c: LiveConnection): Promise<oracledb.Pool> {
  * that has to be AS SYSDBA (or SYSOPER, SYSBACKUP…) is opened standalone for each query.
  */
 async function getOraConn(c: LiveConnection): Promise<oracledb.Connection> {
+  const availability = aiConnections.capture(c);
   const privilege = oraPrivilege(c);
+  let conn: oracledb.Connection;
   if (privilege !== undefined) {
-    return setOraSessionModule(await oracledb.getConnection({
+    conn = await setOraSessionModule(await oracledb.getConnection({
       user: c.user, password: c.password, connectString: oraConnectString(c),
       ...oraWalletOptions(c),
       privilege, connectTimeout: 8,
     }));
   }
-  const pool = await getOraPool(c);
-  return setOraSessionModule(await pool.getConnection());
+  else {
+    const pool = await getOraPool(c);
+    conn = await setOraSessionModule(await pool.getConnection());
+  }
+  return aiConnections.acceptConnection(c, availability, conn, session => session.close({ drop: true }).catch(() => {}));
 }
 
 async function oraTest(cfg: ConnConfig): Promise<string> {
@@ -4958,81 +4964,34 @@ app.use(express.json({ limit: "16mb" })); // generous headroom for CSV/JSON impo
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, connections: registry.size }));
 
-let harnessConfig: HarnessIntegrationConfig;
-try {
-  harnessConfig = readConfig(process.env);
-} catch (err) {
-  console.warn("Harness integration disabled: invalid configuration.");
-  harnessConfig = {
-    enabled: false,
-    baseUrl: "",
-    token: "",
-    timeoutMs: 60000,
-    maxContextBytes: 131072,
-    adapterVersion: "0.1.0",
-  };
-}
-
-const installationId = process.env.DATAFORGE_INSTANCE_ID || "dataforge-default";
-
-async function resolveContextForActor(
-  actor: DataForgeActor,
-  request: AssistRequest,
-): Promise<ContextAttachment[]> {
-  const attachments: ContextAttachment[] = [];
-  if (request.selection) {
-    attachments.push({
-      category: "selected_source",
-      name: "selection",
-      content: request.selection,
-      provenance: "editor selection",
-    });
-  }
-  if (request.errorText) {
-    attachments.push({
-      category: "error_text",
-      name: "error",
-      content: request.errorText,
-      provenance: "user-supplied error text",
-    });
-  }
-  if (request.planText) {
-    attachments.push({
-      category: "plan_text",
-      name: "plan",
-      content: request.planText,
-      provenance: "explain plan output",
-    });
-  }
-  if (actor.role.toLowerCase() === "analyst") {
-    return attachments;
-  }
-  return attachments;
-}
-
-const harnessAdapter = new HarnessAdapter({
-  config: harnessConfig,
-  instanceId: installationId,
-  resolver: {
-    targetReference: (instanceId, connectionId, schema) =>
-      `dataforge:${instanceId}:${connectionId}:${schema ?? ""}`,
-    databaseVersion: async (_connectionId) => "",
-    resolve: (actor, request) => resolveContextForActor(actor, request),
-  },
-});
-
-registerHarnessRoutes({
-  router: app,
-  adapter: harnessAdapter,
-  currentActor: async (req) => {
-    const res = (req as express.Request).res;
-    const role = res?.locals?.role as string | undefined;
-    if (!role) return null;
-    const email = (res?.locals?.userEmail as string | undefined) ?? null;
+registerAiRoutes(app, {
+  settingsFile: path.join(DATA_DIR, "ai-settings.json"),
+  encryptionKey: CREDENTIALS_KEY,
+  resolveTarget: (id, signal) => {
+    const selected = registry.get(id);
+    if (!selected) return null;
     return {
-      id: email,
-      role,
-      durable: Boolean(email),
+      name: selected.name,
+      assertAvailable: () => aiConnections.assertConnected(selected),
+      schema: selected.user.toUpperCase(),
+      query: async (sql, binds, maxRows) => {
+        signal.throwIfAborted();
+        if (registry.get(id) !== selected) throw new Error("Selected connection changed. Start a new AI request.");
+        // Dedicated short-lived session: never join or commit a worksheet transaction.
+        return aiConnections.withConnection(selected, () => getOraConn(selected), async conn => {
+          const cancel = () => { void conn.break().catch(() => {}); };
+          try {
+            signal.throwIfAborted();
+            if (registry.get(id) !== selected) throw new Error("Selected connection changed. Start a new AI request.");
+            conn.callTimeout = 15000;
+            signal.addEventListener("abort", cancel, { once: true });
+            const result = await conn.execute<Record<string, unknown>>(sql, binds, {
+              outFormat: oracledb.OUT_FORMAT_OBJECT, maxRows, fetchArraySize: Math.min(maxRows, 100),
+            });
+            return result.rows ?? [];
+          } finally { signal.removeEventListener("abort", cancel); }
+        }, (conn, drop) => conn.close({ drop }).catch(() => {}), signal);
+      },
     };
   },
 });
@@ -5755,8 +5714,10 @@ app.post("/api/connections/:id/reconnect", async (req, res) => {
   if (!c) return res.status(404).json({ error: "Unknown connection (backend may have restarted — recreate it)" });
   try { await closePools(c); } catch (e) { return res.status(409).json({ error: errMsg(e) }); }
   const started = Date.now();
+  const availability = aiConnections.capture(c);
   try {
     const version = await oraTest(c);
+    if (registry.get(c.id) !== c || !aiConnections.markReconnected(c, availability)) throw new AiConnectionUnavailable();
     res.json({ ok: true, version, ms: Date.now() - started });
   } catch (e) {
     res.json({ ok: false, error: withNetworkHint(errMsg(e), c.host) });
