@@ -1,3 +1,4 @@
+import { ownedObjectSource, visibleOwnedObjectSource } from "./ownedObjectSource.ts";
 import { readDeploymentTablespaces } from './deploymentTablespaces.ts';
 import { readPerformanceResources, type ResourceReport } from "./performanceResources.ts";
 import { readDbaInsights } from "./dbaInsights.ts";
@@ -1920,6 +1921,7 @@ function listVersionedObjects(c: LiveConnection) {
 /* ---------------- Object source (real DDL for the Object Editor) ---------------- */
 
 interface ObjectSource {
+  owner?: string;
   properties?: { owner: string; type: string; status: string; created: string | null; lastDdlTime: string | null; objectId: number }[];
   name: string;
   type: string | null;
@@ -2094,20 +2096,8 @@ async function oraObjectSource(c: LiveConnection, rawName: string, wantType?: st
           ].join("\n"),
         };
       }
-      const other = await oraRows(
-        conn,
-        `SELECT owner, object_type FROM all_objects WHERE object_name = :n AND owner <> USER
-         ORDER BY owner FETCH FIRST 1 ROWS ONLY`,
-        { n: name }
-      );
-      if (other.length) {
-        return {
-          name,
-          type: String(other[0].OBJECT_TYPE),
-          source: null,
-          error: `${name} is a ${other[0].OBJECT_TYPE} owned by ${other[0].OWNER}, not by ${c.user.toUpperCase()} — its DDL isn't readable from this connection.`,
-        };
-      }
+      const other = await visibleOwnedObjectSource(conn, rawName, wantType);
+      if (other) return other;
       return { name, type: null, source: null, error: `${name} was not found in your schema.` };
     }
     const type = String(obj[0].OBJECT_TYPE);
@@ -2153,7 +2143,7 @@ async function oraObjectSource(c: LiveConnection, rawName: string, wantType?: st
        ORDER BY object_type`,
       { n: name, t: resolved.type ?? "", bt: resolved.type === "PACKAGE" || resolved.type === "TYPE" ? `${resolved.type} BODY` : resolved.type ?? "" }
     ) : [];
-    return { ...resolved, systemObject, properties: rows.map((r) => ({
+    return { ...resolved, systemObject, properties: resolved.owner ? resolved.properties : rows.map((r) => ({
       owner: String(r.OWNER), type: String(r.OBJECT_TYPE), status: String(r.STATUS),
       objectId: Number(r.OBJECT_ID), created: r.CREATED == null ? null : String(r.CREATED),
       lastDdlTime: r.LAST_DDL_TIME == null ? null : String(r.LAST_DDL_TIME),
@@ -7246,6 +7236,14 @@ app.get("/api/connections/:id/source", requireSchemaMetadataAccess, async (req, 
   // synonym next to an uppercase view, as 23ai duality views produce)
   const type = String(req.query.type ?? "").trim() || undefined;
   try {
+    if (req.query.owner !== undefined) {
+      const owner = String(req.query.owner);
+      if (!owner || owner.length > 128 || !type || type.length > 128) return res.status(400).json({ error: "Owner and object type are required for schema object source." });
+      const conn = await getOraConn(c);
+      try { res.json(await ownedObjectSource(conn, owner, String(req.query.name), type)); }
+      finally { await conn.close(); }
+      return;
+    }
     res.json(await oraObjectSource(c, name, type));
   } catch (e) {
     res.status(500).json({ error: withNetworkHint(errMsg(e), c.host) });

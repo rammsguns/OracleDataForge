@@ -1,23 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Braces,
-  Cable,
-  CalendarClock,
   ChevronDown,
   ChevronRight,
   Database,
-  FileCode2,
   FileLock2,
   FileText,
   FileUp,
-  FolderOpen,
-  FunctionSquare,
-  GitBranch,
-  Hash,
-  Inbox,
   Layers,
-  Link2,
-  ListOrdered,
   Lock,
   Package,
   PanelLeftClose,
@@ -27,12 +16,8 @@ import {
   RefreshCcw,
   Unplug,
   Search,
-  Share2,
-  Sigma,
-  Table2,
   Trash2,
   Users,
-  Zap,
   Eye,
   EyeOff,
 } from "lucide-react";
@@ -48,6 +33,8 @@ import SavePackageDialog from "./SavePackageDialog";
 import CreateJobDialog from "./CreateJobDialog";
 import JobActionDialog from "./JobActionDialog";
 import DisableObjectDialog from "./DisableObjectDialog";
+import OtherUserSchema from "./OtherUserSchema";
+import { SchemaGroupHeader, SchemaObjectRow } from "./SchemaTree";
 
 interface SchemaGroup {
   label: string;
@@ -70,31 +57,6 @@ type LiveSchemaState =
   | { status: "error"; message: string }
   | { status: "ready"; schema: SchemaDef; rowCounts: Record<string, number>; refreshing?: boolean };
 
-const KIND_ICON: Record<string, React.ReactNode> = {
-  database: <Database size={13} />,
-  table: <Table2 size={13} />,
-  view: <Eye size={13} />,
-  procedure: <FileCode2 size={13} />,
-  function: <FunctionSquare size={13} />,
-  package: <Package size={13} />,
-  trigger: <Zap size={13} />,
-  sequence: <Hash size={13} />,
-  index: <ListOrdered size={13} />,
-  synonym: <Link2 size={13} />,
-  job: <CalendarClock size={13} />,
-  user: <Users size={13} />,
-  operator: <Sigma size={13} />,
-  queue: <Inbox size={13} />,
-  type: <Braces size={13} />,
-  dblink: <Cable size={13} />,
-  publicdblink: <Cable size={13} />,
-  directory: <FolderOpen size={13} />,
-  edition: <GitBranch size={13} />,
-  xmlschema: <FileCode2 size={13} />,
-  analyticview: <Eye size={13} />,
-  graph: <Share2 size={13} />,
-  recycle: <Trash2 size={13} />,
-};
 
 /** Real metadata query seeded into the worksheet when a live (non-table) object is clicked. */
 function liveMetaQuery(kind: string, rawName: string): string {
@@ -509,7 +471,7 @@ export default function Sidebar() {
         .filter(g => objectType === "all" || g.label === objectType)
         .map((g) => ({
           ...g,
-          items: g.items.filter((i) => !objectQuery || i.toLowerCase().includes(objectQuery)),
+          items: g.items.filter((i) => g.kind === "user" || !objectQuery || i.toLowerCase().includes(objectQuery)),
           // null (not an empty Set) when the group reports no validity — the icons must stay
           // neutral there, since "nothing is invalid" and "we didn't check" are different claims
           invalidSet: g.invalid ? new Set(g.invalid) : null,
@@ -1139,8 +1101,7 @@ export default function Sidebar() {
           return (
             <div key={g.label} className="group/grp">
               <div className="flex items-center pr-1.5">
-                <button
-                  className="flex-1 min-w-0 flex items-center gap-1.5 pl-4 pr-1 py-1 text-[12px] font-semibold text-soft hover:text-ink"
+                <SchemaGroupHeader label={g.label} kind={g.kind} count={g.items.length} open={!!open}
                   onClick={() => setOpenGroups((o) => ({ ...o, [g.label]: !open }))}
                   aria-expanded={open}
                   onContextMenu={(e) => {
@@ -1151,14 +1112,7 @@ export default function Sidebar() {
                       { label: "View job run logs…", action: () => s.openTab("joblog", "Job Run Log") },
                     ] });
                   }}
-                >
-                  {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  <span className={`desktop-object-icon object-${g.kind}`}>{KIND_ICON[g.kind]}</span>
-                  {g.label}
-                  <span className="ml-auto flex items-center gap-1 text-[10px] font-normal">
-                    <span className="text-mute">{g.items.length}</span>
-                  </span>
-                </button>
+                />
                 {/* Worth seeing without expanding the group — that's the point of the colors —
                     and worth acting on from the same place. Lives outside the toggle button
                     because a button inside a button is invalid HTML. */}
@@ -1213,6 +1167,7 @@ export default function Sidebar() {
               </div>
               {open &&
                 visible.map((name) => {
+                  if (g.kind === "user" && activeConn?.live) return <OtherUserSchema key={`${activeConn.id}:${name}:${s.schemaBump}`} connId={activeConn.id} owner={name} search={objectQuery} />;
                   const rowCount = liveRowCounts?.[name];
                   const bad = g.invalidSet?.has(name) ?? false;
                   const disabled = g.disabledSet.has(name);
@@ -1225,9 +1180,8 @@ export default function Sidebar() {
                           ? `${name} — double-click to open the source`
                           : `${name} — double-click to see its DDL`;
                   return (
-                    <button
-                      key={name}
-                      className="w-full flex items-center gap-2 pl-10 pr-2.5 py-[3px] text-[12px] text-soft hover:bg-panel2 hover:text-ink font-mono transition-colors"
+                    <SchemaObjectRow
+                      key={name} name={name} kind={g.kind} disabledObject={disabled} invalid={bad} tracked={!!g.invalidSet} rowCount={rowCount}
                       title={
                         disabled
                           ? `${hint}\nDISABLED${bad ? " — INVALID" : ""}`
@@ -1265,18 +1219,7 @@ export default function Sidebar() {
                         e.stopPropagation();
                         setMenu({ x: e.clientX, y: e.clientY, items: objectMenu(name, g.kind, g.label) });
                       }}
-                    >
-                      {/* same icon, three states: green = the dictionary says VALID, red = INVALID
-                          or UNUSABLE, muted = this group has no validity to report */}
-                      <span
-                        className={disabled ? "text-mute" : bad ? "text-err" : g.invalidSet ? "text-ok" : "text-mute"}
-                        {...(disabled ? { role: "img", "aria-label": "disabled" } : bad ? { role: "img", "aria-label": "invalid" } : {})}
-                      >
-                        {KIND_ICON[g.kind]}
-                      </span>
-                      <span className={`truncate${disabled ? " text-mute" : ""}`}>{name}</span>
-                      {rowCount != null && <span className="ml-auto text-[10px] text-mute font-sans">{Intl.NumberFormat("en", { notation: "compact" }).format(rowCount)}</span>}
-                    </button>
+                    />
                   );
                 })}
               {open && rest > 0 && (

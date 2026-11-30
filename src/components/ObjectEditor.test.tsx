@@ -58,3 +58,40 @@ test('package presence names viewers/editors; blocked saves retain edits and ori
   assert.match(host.querySelector('[role="alert"]')!.textContent!, /Download my edits/);
   assert.equal(getEdits(key)?.baseline?.spec, original);
 });
+
+test('owned objects use the selected owner and connection in the read-only object editor', async t => {
+  const { ownedObjectPayload } = await import('../utils/ownedObject');
+  const source = t.mock.method(api, 'source', async () => ({ name: 'PKG', type: 'PACKAGE', source: 'CREATE OR REPLACE PACKAGE PKG AS END;', bodySource: 'CREATE OR REPLACE PACKAGE BODY PKG AS END;' }));
+  const presence = t.mock.method(api, 'packagePresence', async () => ({ peers: [] }));
+  const studio = { activeConnId: 'different', accessRole: 'Developer', connections: [{ id: 'other', live: true, user: 'APP' }], setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div'); browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  await act(async () => root.render(<StudioSnapshot value={studio}><ObjectEditor object={ownedObjectPayload({ connId: 'other', owner: 'Mixed.Owner', name: 'PKG', type: 'PACKAGE' })} tabId="owned" /></StudioSnapshot>));
+  assert.deepEqual(source.mock.calls[0].arguments, ['other', 'PKG', 'PACKAGE', 'Mixed.Owner']);
+  assert.match(host.querySelector('textarea')!.value, /PACKAGE PKG/);
+  assert.equal(host.querySelector('textarea')!.readOnly, true);
+  assert.equal(host.querySelector('button[title^="Save & compile"]'), null);
+  assert.equal(presence.mock.callCount(), 0);
+  const body = [...host.querySelectorAll('button')].find(button => button.getAttribute('title') === 'Body');
+  assert.ok(body);
+  await act(async () => body.click());
+  assert.match(host.querySelector('textarea')!.value, /PACKAGE BODY PKG/);
+});
+
+test('legacy foreign-source tabs remain read-only and refresh using the resolved owner', async t => {
+  const source = t.mock.method(api, 'source', async () => ({ owner: 'CAPP', name: 'ADT_PKB_ACTIVO_FIJO', type: 'PACKAGE', source: 'CREATE OR REPLACE PACKAGE ADT_PKB_ACTIVO_FIJO AS END;' }));
+  const presence = t.mock.method(api, 'packagePresence', async () => ({ peers: [] }));
+  const studio = { activeConnId: 'reader', accessRole: 'Developer', connections: [{ id: 'reader', live: true, user: 'CAPP_READ_ONLY' }], setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div'); browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  await act(async () => root.render(<StudioSnapshot value={studio}><ObjectEditor object="ADT_PKB_ACTIVO_FIJO" tabId="legacy-owned" /></StudioSnapshot>));
+  assert.equal(host.querySelector('textarea')!.readOnly, true);
+  assert.equal(host.querySelector('button[title^="Save & compile"]'), null);
+  assert.equal(presence.mock.callCount(), 0);
+  assert.match(host.textContent!, /Source from CAPP shown read-only/);
+  const refresh = host.querySelector('button[title="Refresh source from the database"]')!;
+  await act(async () => (refresh as unknown as HTMLButtonElement).click());
+  assert.deepEqual(source.mock.calls.at(-1)!.arguments, ['reader', 'ADT_PKB_ACTIVO_FIJO', 'PACKAGE', 'CAPP']);
+});

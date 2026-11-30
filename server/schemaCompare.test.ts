@@ -228,3 +228,225 @@ test('creation tablespaces affect deployment DDL while source definitions and ex
   const [existing] = await compareSchemaObjects(src, dst, req, catalog, {...catalog, schema: 'PROD'});
   assert.equal(existing.status, 'same'); assert.equal(existing.script, '');
 });
+
+test("owned object source binds exact owner and name for specification, body and properties", async () => {
+  const { ownedObjectSource } = await import("./ownedObjectSource.ts");
+  const calls: { sql: string; binds: Record<string, string> }[] = [];
+  const conn = { execute: async (sql: string, binds: Record<string, string>) => {
+    calls.push({ sql, binds });
+    if (sql.includes("FROM all_objects")) return { rows: [{ OWNER: 'Other.Owner', OBJECT_TYPE: 'PACKAGE', STATUS: 'VALID', OBJECT_ID: 7 }, { OWNER: 'Other.Owner', OBJECT_TYPE: 'PACKAGE BODY', STATUS: 'VALID', OBJECT_ID: 8 }] };
+    if (sql.includes("FROM all_source")) return { rows: [{ TEXT: binds.kind === 'PACKAGE' ? 'PACKAGE "Mixed" AS END;\n' : 'PACKAGE BODY "Mixed" AS END;\n' }] };
+    if (sql.includes("GET_DDL")) throw new Error("ORA-31603: metadata restricted");
+    throw new Error("Unexpected query");
+  } } as unknown as oracledb.Connection;
+  const result = await ownedObjectSource(conn, 'Other.Owner', 'Mixed', 'PACKAGE');
+  assert.match(result.source!, /CREATE OR REPLACE PACKAGE "Mixed"/);
+  assert.match(result.bodySource!, /CREATE OR REPLACE PACKAGE BODY "Mixed"/);
+  assert.equal(result.properties?.[0].owner, 'Other.Owner');
+  assert.ok(calls.every(call => call.binds.owner === 'Other.Owner' && call.binds.name === 'Mixed'));
+});
+
+test("owned DDL binds schema explicitly and reports metadata privilege failures", async () => {
+  const { ownedObjectSource } = await import("./ownedObjectSource.ts");
+  let fail = false;
+  const conn = { execute: async (sql: string, binds: Record<string, string>) => {
+    assert.equal(binds.owner, "OTHER");
+    assert.equal(binds.name, "T");
+    if (sql.includes("FROM all_objects")) return { rows: [{ OWNER: 'OTHER', OBJECT_TYPE: 'TABLE', STATUS: 'VALID', OBJECT_ID: 10 }] };
+    if (sql.includes("FROM all_tab_cols")) return { rows: [] };
+    assert.match(sql, /GET_DDL\(:kind, :name, :owner\)/);
+    assert.equal(binds.kind, "TABLE");
+    if (fail) throw new Error("ORA-31603: insufficient privileges");
+    return { rows: [{ DDL: 'CREATE TABLE "OTHER"."T" (ID NUMBER);' }] };
+  } } as unknown as oracledb.Connection;
+  assert.match((await ownedObjectSource(conn, 'OTHER', 'T', 'TABLE')).source!, /"OTHER"\."T"/);
+  fail = true;
+  const result = await ownedObjectSource(conn, 'OTHER', 'T', 'TABLE');
+  assert.match(result.source!, /^-- TABLE/);
+  assert.equal(result.error, undefined);
+  assert.match(result.sourceNote!, /properties only/);
+  assert.equal(result.properties?.[0].owner, "OTHER");
+});
+
+test("legacy object tabs resolve CAPP package source through CAPP_READ_ONLY without rejecting ownership", async () => {
+  const { visibleOwnedObjectSource } = await import("./ownedObjectSource.ts");
+  const calls: { sql: string; binds: Record<string, string> }[] = [];
+  const name = "ADT_PKB_ACTIVO_FIJO";
+  const conn = { execute: async (sql: string, binds: Record<string, string>) => {
+    calls.push({ sql, binds });
+    if (sql.includes("SELECT DISTINCT owner")) return { rows: [{ OWNER: "CAPP", OBJECT_NAME: name, OBJECT_TYPE: "PACKAGE" }] };
+    assert.equal(binds.owner, "CAPP");
+    assert.equal(binds.name, name);
+    if (sql.includes("FROM all_objects")) return { rows: [{ OWNER: "CAPP", OBJECT_TYPE: "PACKAGE", STATUS: "VALID", OBJECT_ID: 10 }] };
+    if (sql.includes("FROM all_source")) return { rows: binds.kind === "PACKAGE" ? [{ TEXT: `PACKAGE ${name} AS END;` }] : [] };
+    if (sql.includes("GET_DDL")) throw new Error("ORA-31603: metadata restricted");
+    throw new Error("Unexpected query");
+  } } as unknown as oracledb.Connection;
+  const result = await visibleOwnedObjectSource(conn, name);
+  assert.equal(result?.owner, "CAPP");
+  assert.equal(result?.error, undefined);
+  assert.match(result!.source!, /PACKAGE ADT_PKB_ACTIVO_FIJO/);
+  assert.equal(calls[0].binds.exactname, name);
+});
+
+test("unqualified foreign object lookup refuses ambiguous owners instead of showing the wrong schema", async () => {
+  const { visibleOwnedObjectSource } = await import("./ownedObjectSource.ts");
+  let calls = 0;
+  const conn = { execute: async () => {
+    calls++;
+    return { rows: ["CAPP", "OTHER"].map(owner => ({ OWNER: owner, OBJECT_NAME: "PKG", OBJECT_TYPE: "PACKAGE" })) };
+  } } as unknown as oracledb.Connection;
+  const result = await visibleOwnedObjectSource(conn, "PKG");
+  assert.match(result!.error!, /Multiple visible objects/);
+  assert.equal(calls, 1);
+});
+
+test("ORA-31603 reconstructs a qualified table definition with columns, defaults and constraints", async () => {
+  const { ownedObjectSource } = await import("./ownedObjectSource.ts");
+  const conn = { execute: async (sql: string, binds: Record<string, string>) => {
+    assert.equal(binds.owner, "CAPP"); assert.equal(binds.name, "ADT_ACTIVO_FIJO_ORDEN_COMPRA");
+    if (sql.includes("FROM all_objects")) return { rows: [{ OWNER: "CAPP", OBJECT_TYPE: "TABLE", STATUS: "VALID", OBJECT_ID: 1 }] };
+    if (sql.includes("GET_DDL")) throw new Error('ORA-31603: object not found');
+    if (sql.includes("FROM all_tab_cols")) return { rows: [
+      { COLUMN_NAME: "ID", DATA_TYPE: "NUMBER", DATA_PRECISION: 12, DATA_SCALE: 0, NULLABLE: "N", DATA_DEFAULT: "42" },
+      { COLUMN_NAME: "Mixed\"Name", DATA_TYPE: "VARCHAR2", CHAR_USED: "C", CHAR_LENGTH: 50, DATA_LENGTH: 200, NULLABLE: "Y", DATA_DEFAULT: "'O''Brien'" },
+      { COLUMN_NAME: "PARENT_ID", DATA_TYPE: "NUMBER", NULLABLE: "Y" },
+    ] };
+    if (sql.includes("JOIN all_constraints")) return { rows: [{ CONSTRAINT_NAME: "FK_PARENT", REF_OWNER: "OTHER", REF_TABLE: "PARENT", REF_COLUMN: "ID", POSITION: 1 }] };
+    if (sql.includes("FROM all_constraints")) return { rows: [
+      { CONSTRAINT_NAME: "PK_ID", CONSTRAINT_TYPE: "P", STATUS: "ENABLED", VALIDATED: "VALIDATED" },
+      { CONSTRAINT_NAME: "FK_PARENT", CONSTRAINT_TYPE: "R", DELETE_RULE: "SET NULL", STATUS: "DISABLED", VALIDATED: "NOT VALIDATED", DEFERRABLE: "DEFERRABLE", DEFERRED: "DEFERRED" },
+      { CONSTRAINT_NAME: "CK_ID", CONSTRAINT_TYPE: "C", SEARCH_CONDITION: '"ID" > 0', STATUS: "ENABLED", VALIDATED: "VALIDATED" },
+    ] };
+    if (sql.includes("FROM all_cons_columns")) return { rows: [{ CONSTRAINT_NAME: "PK_ID", COLUMN_NAME: "ID" }, { CONSTRAINT_NAME: "FK_PARENT", COLUMN_NAME: "PARENT_ID" }] };
+    throw new Error(`Unexpected query: ${sql}`);
+  } } as unknown as oracledb.Connection;
+  const result = await ownedObjectSource(conn, "CAPP", "ADT_ACTIVO_FIJO_ORDEN_COMPRA", "TABLE");
+  assert.equal(result.error, undefined);
+  assert.match(result.sourceNote!, /Reconstructed/);
+  assert.match(result.source!, /CREATE TABLE "CAPP"\."ADT_ACTIVO_FIJO_ORDEN_COMPRA"/);
+  assert.match(result.source!, /"ID" NUMBER\(12,0\) DEFAULT 42 NOT NULL/);
+  assert.match(result.source!, /"Mixed""Name" VARCHAR2\(50 CHAR\) DEFAULT 'O''Brien'/);
+  assert.match(result.source!, /PRIMARY KEY \("ID"\)/);
+  assert.match(result.source!, /REFERENCES "OTHER"\."PARENT" \("ID"\) ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED DISABLE NOVALIDATE/);
+  assert.match(result.source!, /CHECK \("ID" > 0\)/);
+  assert.match(result.source!, /not a complete recreation script/);
+});
+
+test("table reconstruction preserves virtual and identity columns and records invisible foreign keys", async () => {
+  const { visibleTableDefinition } = await import("./tableDefinition.ts");
+  const conn = { execute: async (sql: string) => {
+    if (sql.includes("FROM all_tab_cols")) return { rows: [
+      { COLUMN_NAME: "ID", DATA_TYPE: "NUMBER", IDENTITY_COLUMN: "YES", DATA_DEFAULT: '"CAPP"."ISEQ$$_1".nextval', NULLABLE: "N" },
+      { COLUMN_NAME: "TOTAL", DATA_TYPE: "NUMBER", VIRTUAL_COLUMN: "YES", DATA_DEFAULT: '"PRICE"*"QTY"' },
+    ] };
+    if (sql.includes("FROM all_tab_identity_cols")) return { rows: [{ COLUMN_NAME: "ID", GENERATION_TYPE: "ALWAYS" }] };
+    if (sql.includes("JOIN all_constraints")) return { rows: [] };
+    if (sql.includes("FROM all_constraints")) return { rows: [{ CONSTRAINT_NAME: "FK_HIDDEN", CONSTRAINT_TYPE: "R" }] };
+    if (sql.includes("FROM all_cons_columns")) return { rows: [{ CONSTRAINT_NAME: "FK_HIDDEN", COLUMN_NAME: "ID" }] };
+    if (sql.includes("GET_DDL")) throw new Error("ORA-31603: metadata restricted");
+    throw new Error("Unexpected query");
+  } } as unknown as oracledb.Connection;
+  const ddl = await visibleTableDefinition(conn, "CAPP", "T");
+  assert.match(ddl!, /"ID" NUMBER GENERATED ALWAYS AS IDENTITY NOT NULL/);
+  assert.doesNotMatch(ddl!, /ISEQ/);
+  assert.match(ddl!, /"TOTAL" GENERATED ALWAYS AS \("PRICE"\*"QTY"\) VIRTUAL/);
+  assert.match(ddl!, /Omitted: Foreign key "FK_HIDDEN"/);
+});
+
+test("restricted view DDL uses full LONG view text and preserves column aliases and bequeath", async () => {
+  const { ownedObjectSource } = await import("./ownedObjectSource.ts");
+  const query = "SELECT " + "/* full view text */".repeat(300) + " 1 FROM dual";
+  const conn = { execute: async (sql: string, binds: Record<string, string>) => {
+    assert.equal(binds.owner, "CAPP"); assert.equal(binds.name, "ADT_VW_BITACORA_SISTEMA");
+    if (sql.includes("FROM all_objects")) return { rows: [{ OBJECT_TYPE: "VIEW", OWNER: "CAPP", STATUS: "VALID", OBJECT_ID: 9 }] };
+    if (sql.includes("GET_DDL")) throw new Error("ORA-31603: metadata restricted");
+    if (sql.includes("FROM all_views")) { assert.doesNotMatch(sql, /text_vc/i); return { rows: [{ TEXT: query, BEQUEATH: "CURRENT_USER" }] }; }
+    if (sql.includes("FROM all_tab_columns")) return { rows: [{ COLUMN_NAME: 'Alias"Name' }] };
+    if (sql.includes("GET_DDL")) throw new Error("ORA-31603: metadata restricted");
+    throw new Error("Unexpected query");
+  } } as unknown as oracledb.Connection;
+  const result = await ownedObjectSource(conn, "CAPP", "ADT_VW_BITACORA_SISTEMA", "VIEW");
+  assert.equal(result.error, undefined);
+  assert.match(result.source!, /CREATE OR REPLACE VIEW "CAPP"\."ADT_VW_BITACORA_SISTEMA" \("Alias""Name"\) BEQUEATH CURRENT_USER/);
+  assert.ok(result.source!.includes(query));
+  assert.match(result.sourceNote!, /Reconstructed/);
+});
+
+test("package body remains viewable when specification source is restricted", async () => {
+  const { ownedObjectSource } = await import("./ownedObjectSource.ts");
+  const conn = { execute: async (sql: string, binds: Record<string, string>) => {
+    if (sql.includes("FROM all_objects")) return { rows: [{ OBJECT_TYPE: "PACKAGE", OWNER: "CAPP" }, { OBJECT_TYPE: "PACKAGE BODY", OWNER: "CAPP" }] };
+    if (sql.includes("FROM all_source")) return { rows: binds.kind === "PACKAGE BODY" ? [{ TEXT: "PACKAGE BODY PKG AS END;" }] : [] };
+    if (sql.includes("GET_DDL")) throw new Error("ORA-31603: metadata restricted");
+    throw new Error("Unexpected query");
+  } } as unknown as oracledb.Connection;
+  const result = await ownedObjectSource(conn, "CAPP", "PKG", "PACKAGE");
+  assert.equal(result.error, undefined);
+  assert.match(result.bodySource!, /CREATE OR REPLACE PACKAGE BODY/);
+  assert.match(result.sourceNote!, /not visible/);
+});
+
+test("restricted object types retain properties without fabricated definitions", async () => {
+  const { ownedObjectSource } = await import("./ownedObjectSource.ts");
+  for (const type of ["PACKAGE", "PACKAGE BODY", "PROCEDURE", "FUNCTION", "TYPE", "TYPE BODY", "TRIGGER", "QUEUE", "JOB", "JAVA CLASS", "DATABASE LINK"]) {
+    const conn = { execute: async (sql: string) => {
+      if (sql.includes("FROM all_objects")) return { rows: [{ OBJECT_TYPE: type, OWNER: "CAPP", STATUS: "VALID", OBJECT_ID: 12 }] };
+      if (sql.includes("FROM all_source")) return { rows: [] };
+      if (sql.includes("GET_DDL")) throw new Error("ORA-31603: restricted");
+      if (sql.includes("GET_DDL")) throw new Error("ORA-31603: metadata restricted");
+    throw new Error("Unexpected query");
+    } } as unknown as oracledb.Connection;
+    const result = await ownedObjectSource(conn, "CAPP", "OBJ", type);
+    assert.equal(result.error, undefined, type);
+    assert.match(result.sourceNote!, /properties only/);
+    assert.ok(result.source!.split("\n").every(line => line.startsWith("--")));
+    assert.equal(result.properties?.[0].objectId, 12);
+  }
+});
+
+test("logical sequence fallback preserves precision and identifies cache boundary semantics", async () => {
+  const { visibleObjectDefinition } = await import("./objectDefinition.ts");
+  const conn = { execute: async () => ({ rows: [{ MIN_VALUE: "1", MAX_VALUE: "9999999999999999999999999999", INCREMENT_BY: "1", CACHE_SIZE: "20", LAST_NUMBER: "900719925474099300", CYCLE_FLAG: "N", ORDER_FLAG: "N" }] }) } as unknown as oracledb.Connection;
+  const result = await visibleObjectDefinition(conn, "CAPP", "SEQ", "SEQUENCE");
+  assert.match(result!.source, /START WITH 900719925474099300/);
+  assert.match(result!.source, /MAXVALUE 9999999999999999999999999999/);
+  assert.match(result!.sourceNote, /cache boundary/);
+});
+
+test("index fallback uses visible expressions and synonym fallback preserves qualified targets", async () => {
+  const { visibleObjectDefinition } = await import("./objectDefinition.ts");
+  const conn = { execute: async (sql: string) => {
+    if (sql.includes("FROM all_indexes")) return { rows: [{ INDEX_TYPE: "FUNCTION-BASED NORMAL", UNIQUENESS: "UNIQUE", TABLE_OWNER: "CAPP", TABLE_NAME: "T" }] };
+    if (sql.includes("FROM all_ind_columns")) return { rows: [{ COLUMN_NAME: "SYS_NC0001$", COLUMN_POSITION: 1, DESCEND: "DESC" }] };
+    if (sql.includes("FROM all_ind_expressions")) return { rows: [{ COLUMN_EXPRESSION: 'UPPER("NAME")', COLUMN_POSITION: 1 }] };
+    if (sql.includes("FROM all_synonyms")) return { rows: [{ TABLE_OWNER: "Other.Owner", TABLE_NAME: 'T"Name', DB_LINK: null }] };
+    if (sql.includes("GET_DDL")) throw new Error("ORA-31603: metadata restricted");
+    throw new Error("Unexpected query");
+  } } as unknown as oracledb.Connection;
+  assert.match((await visibleObjectDefinition(conn, "CAPP", "IDX", "INDEX"))!.source, /CREATE UNIQUE INDEX "CAPP"\."IDX" ON "CAPP"\."T" \(UPPER\("NAME"\) DESC\)/);
+  assert.match((await visibleObjectDefinition(conn, "CAPP", "SYN", "SYNONYM"))!.source, /FOR "Other.Owner"\."T""Name"/);
+});
+
+test("catalog role retrieves package and type bodies when ALL_SOURCE exposes only specifications", async () => {
+  const { ownedObjectSource } = await import("./ownedObjectSource.ts");
+  for (const type of ["PACKAGE", "TYPE"]) {
+    const calls: { sql: string; binds: Record<string, string> }[] = [];
+    const conn = { execute: async (sql: string, binds: Record<string, string>) => {
+      calls.push({ sql, binds });
+      if (sql.includes("FROM all_objects")) return { rows: [{ OWNER: "CAPP", OBJECT_TYPE: type, STATUS: "VALID", OBJECT_ID: 1 }] };
+      if (sql.includes("FROM all_source")) return { rows: binds.kind === type ? [{ TEXT: `${type} PKG AS END;` }] : [] };
+      if (sql.includes("GET_DDL")) {
+        assert.equal(binds.kind, `${type}_BODY`);
+        assert.equal(binds.owner, "CAPP"); assert.equal(binds.name, "PKG");
+        return { rows: [{ DDL: `CREATE OR REPLACE ${type} BODY "CAPP"."PKG" AS END;` }] };
+      }
+      throw new Error("Unexpected query");
+    } } as unknown as oracledb.Connection;
+    const result = await ownedObjectSource(conn, "CAPP", "PKG", type);
+    assert.equal(result.error, undefined);
+    assert.match(result.source!, /CREATE OR REPLACE/);
+    assert.match(result.bodySource!, new RegExp(`${type} BODY "CAPP"`));
+    assert.equal(calls.filter(call => call.sql.includes("GET_DDL")).length, 1);
+  }
+});

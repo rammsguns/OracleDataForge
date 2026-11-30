@@ -186,6 +186,13 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.2.4 — 2026-11-29</div>
+              <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
+                <li>Browse other users' schemas with the connection tree's familiar object categories.</li>
+                <li>Inspect schema-qualified DDL, source, properties, and package/type bodies using the current connection's privileges.</li>
+                <li>Show labeled reconstructed definitions when Oracle restricts original DDL, while keeping cross-schema editors read-only.</li>
+                <li>Require a version increase and About changelog update for every merged pull request.</li>
+              </ul>
               <div className="font-mono text-accenthi">1.2.3 — 2026-11-29</div>
               <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
                 <li>Run SHOW USER and handle SQL statement terminators correctly in the worksheet.</li>

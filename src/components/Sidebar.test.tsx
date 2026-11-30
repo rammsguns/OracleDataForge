@@ -31,7 +31,8 @@ async function setup(t: TestContext, reconnect?: (id: string) => Promise<void>) 
       activeConnId: "dev", connections: list, accessRole: "Viewer", schemaBump: 0, groupRefresh: { labels: [], seq: 0 },
       setActiveConnId: (id: string) => calls.push(`select:${id}`), disconnectConn: async () => { calls.push("disconnect"); },
       reconnectConn: async (id: string) => { calls.push(`connect:${id}`); await reconnect?.(id); },
-      removeConnection: () => calls.push("remove"),
+      openTab: (kind: string, title: string, payload: string) => calls.push(JSON.stringify({ kind, title, payload })),
+      removeConnection: () => calls.push("remove"), openSqlWorksheet: (sql: string, title: string) => calls.push(JSON.stringify({ sql, title })),
       captureConnectionStatus: () => () => true,
     } as unknown as ReturnType<typeof useStudio>;
     await act(async () => root.render(<StudioSnapshot value={value}><Sidebar /></StudioSnapshot>));
@@ -232,4 +233,45 @@ test("Connect loads the selected object category after success, while failed att
   assert.equal(filter.value, "Functions");
   await act(async () => connect.dispatchEvent(new browser.MouseEvent("click", { bubbles: true })));
   assert.deepEqual(reads, ["auto"]);
+});
+
+test("Other Users browses visible schema objects lazily and opens owner-qualified queries", async t => {
+  t.mock.method(api, "schema", async () => ({ schemaName: "APP", tables: [], views: [], extras: [
+    { label: "Other Users", kind: "user", items: ["Other.Owner"] },
+  ] }));
+  const discovery = t.mock.method(api, "compareCatalogTypes", async () => ({ schema: "Other.Owner", types: ["TABLE", "PACKAGE"] }));
+  const catalog = t.mock.method(api, "compareCatalog", async (_id: string, _schema: string, types: string[]) => ({
+    schema: "Other.Owner", types, objects: [{ name: types[0] === "TABLE" ? 'Some"Table' : "PKG", type: types[0] }],
+  }));
+  const { host, calls, click } = await setup(t);
+  await click("Refresh schema");
+  const filter = host.querySelector<HappySelect>("#schema-object-type")!;
+  await act(async () => { filter.value = "Other Users"; filter.dispatchEvent(new browser.Event("change", { bubbles: true })); });
+  assert.equal(discovery.mock.callCount(), 0);
+  await click("Browse schema Other.Owner");
+  assert.deepEqual(discovery.mock.calls[0].arguments, ["dev", '"Other.Owner"']);
+  assert.equal(catalog.mock.callCount(), 0);
+  assert.equal(host.querySelector('select[aria-label="Object type in Other.Owner"]'), null);
+  const subtree = host.querySelector('[aria-label="Other.Owner schema tree"]')!;
+  assert.match(subtree.textContent!, /Tables/);
+  assert.match(subtree.textContent!, /Packages/);
+  assert.ok(subtree.querySelector(".desktop-object-icon.object-table"));
+  await click("Tables");
+  assert.deepEqual(catalog.mock.calls[0].arguments, ["dev", '"Other.Owner"', ["TABLE"]]);
+  assert.ok([...host.querySelectorAll("button")].some(button => button.title.startsWith('Other.Owner.Some"Table —')));
+  await click('Some"Table');
+  assert.deepEqual(JSON.parse(calls.at(-1)!), { sql: 'SELECT * FROM "Other.Owner"."Some""Table";', title: 'Other.Owner.Some"Table' });
+  await click("Packages");
+  await click("PKG");
+  assert.match(JSON.parse(calls.at(-1)!).sql, /FROM all_source\nWHERE owner = 'Other.Owner' AND name = 'PKG' AND type = 'PACKAGE'/);
+  assert.match(host.textContent!, /PKG/);
+  const packageRow = [...host.querySelectorAll("button")].find(button => button.textContent === "PKG")!;
+  await act(async () => packageRow.dispatchEvent(new browser.MouseEvent("dblclick", { bubbles: true })));
+  const opened = JSON.parse(calls.at(-1)!);
+  assert.equal(opened.kind, "object");
+  assert.deepEqual(JSON.parse(opened.payload.slice("owned-object:".length)), { connId: "dev", owner: "Other.Owner", name: "PKG", type: "PACKAGE" });
+  await click("Refresh Other.Owner Tables");
+  assert.deepEqual(catalog.mock.calls.at(-1)!.arguments, ["dev", '"Other.Owner"', ["TABLE"]]);
+  await click("Browse schema Other.Owner");
+  assert.equal(host.querySelector('[aria-label="Other.Owner schema tree"]'), null);
 });

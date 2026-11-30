@@ -719,6 +719,9 @@ export interface ObjectCopyResult {
 export interface PackagePeer { id: string; name: string; email: string | null; editing: boolean; part: string }
 
 export interface ObjectSource {
+  sourceNote?: string;
+  /** Explicit owner for objects inspected outside the login schema. */
+  owner?: string;
   properties?: { owner: string; type: string; status: string; created: string | null; lastDdlTime: string | null; objectId: number }[];
   name: string;
   type: string | null;
@@ -1059,9 +1062,9 @@ export const api = {
     request<{ peers: PackagePeer[] }>(`/api/connections/${id}/package-presence`, presence),
   packageQuery: (id: string, sql: string, name: string, type: string, expected: string | null) =>
     request<LiveQueryResult & { packageSource?: string | null }>(`/api/connections/${id}/query`, { sql, confirm: true, packageGuard: { name, type, expected } }),
-  source: (id: string, name: string, type?: string) =>
+  source: (id: string, name: string, type?: string, owner?: string) =>
     request<ObjectSource>(
-      `/api/connections/${id}/source?name=${encodeURIComponent(name)}${type ? `&type=${encodeURIComponent(type)}` : ""}`
+      `/api/connections/${id}/source?name=${encodeURIComponent(name)}${type ? `&type=${encodeURIComponent(type)}` : ""}${owner ? `&owner=${encodeURIComponent(owner)}` : ""}`
     ),
   compile: (id: string, name: string, type: string, confirm = false) =>
     request<CompileResult>(`/api/connections/${id}/compile`, { name, type, confirm }),

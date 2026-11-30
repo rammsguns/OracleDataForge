@@ -1,3 +1,4 @@
+import { parseOwnedObject } from "../utils/ownedObject";
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, CircleAlert, Copy, Download, FileCode2, Hammer, Info, Lightbulb, Loader2, Package, PenLine, Play, RefreshCw, Search } from "lucide-react";
 import { useStudio } from "../state/store";
@@ -81,13 +82,13 @@ function ErrorHint({ text }: { text: string }) {
 
 /** In-place PL/SQL editor for live connections: edit, compile (spec/body/all) and
  *  navigate user_errors by clicking them. Non-Oracle / read-only cases fall back to a viewer. */
-function LiveObjectEditor({ connId, object, tabId }: { connId: string; object: string; tabId: string }) {
+function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId: string; object: string; tabId: string; owner?: string; objectType?: string }) {
   const s = useStudio();
   const { setTabDirty } = s;
   const conn = s.connections.find((c) => c.id === connId);
   const [src, setSrc] = useState<ObjectSource | null>(null);
   const [fetchErr, setFetchErr] = useState<string | null>(null);
-  const memKey = editKey(connId, object);
+  const memKey = editKey(connId, owner ? JSON.stringify([owner, objectType, object]) : object);
   const [part, setPartState] = useState<"spec" | "body">(() => getEdits(memKey)?.part ?? "spec");
   const [spec, setSpec] = useState("");
   const [body, setBody] = useState("");
@@ -107,7 +108,7 @@ function LiveObjectEditor({ connId, object, tabId }: { connId: string; object: s
     setPropertiesLoading(true);
     setPropertiesError(null);
     try {
-      const fresh = await api.source(connId, object);
+      const fresh = await api.source(connId, object, objectType ?? src?.type ?? undefined, owner ?? src?.owner);
       if (fresh.error) throw new Error(fresh.error);
       setProperties(fresh.properties);
     } catch (e) { setPropertiesError((e as Error).message); }
@@ -166,7 +167,7 @@ function LiveObjectEditor({ connId, object, tabId }: { connId: string; object: s
 
   useEffect(() => {
     let alive = true;
-    api.source(connId, object)
+    api.source(connId, object, objectType, owner)
       .then((r) => {
         if (!alive) return;
         setSrc(r);
@@ -181,7 +182,7 @@ function LiveObjectEditor({ connId, object, tabId }: { connId: string; object: s
       })
       .catch((e: Error) => { if (alive) setFetchErr(e.message); });
     return () => { alive = false; };
-  }, [connId, object, memKey]);
+  }, [connId, object, memKey, owner, objectType]);
 
   // keep in-progress edits + selected part while this tab is unmounted (inactive tabs unmount)
   useEffect(() => {
@@ -195,7 +196,7 @@ function LiveObjectEditor({ connId, object, tabId }: { connId: string; object: s
   presenceStatus.current = { dirty, part };
   const heartbeatRef = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (!loaded || src?.type !== "PACKAGE") return;
+    if (owner || src?.owner || !loaded || src?.type !== "PACKAGE") return;
     let alive = true;
     let sequence = 0;
     const heartbeat = () => {
@@ -217,13 +218,13 @@ function LiveObjectEditor({ connId, object, tabId }: { connId: string; object: s
       document.removeEventListener("visibilitychange", resume);
       void fetch("/api/connections/" + connId + "/package-presence", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: src.name, editorId, part: presenceStatus.current.part, leave: true }) }).catch(() => {});
     };
-  }, [connId, src?.name, src?.type, loaded, editorId]);
+  }, [connId, src?.name, src?.type, loaded, editorId, owner, src?.owner]);
   useEffect(() => { heartbeatRef.current?.(); }, [dirty, part]);
   const reloadSource = async () => {
     if (compiling || refreshing) return;
     setRefreshing(true);
     try {
-      const fresh = await api.source(connId, object);
+      const fresh = await api.source(connId, object, objectType ?? src?.type ?? undefined, owner ?? src?.owner);
       if (!mounted.current) return;
       if (fresh.error || !fresh.source) throw new Error(fresh.error || "The object has no readable source.");
       const nextSpec = fresh.source;
@@ -273,7 +274,7 @@ function LiveObjectEditor({ connId, object, tabId }: { connId: string; object: s
   // tree distinguishes SYS.STANDARD from your own package, and recompiling a dictionary
   // object can leave the instance unusable. The backend refuses these too.
   const systemObject = src?.systemObject === true;
-  const canWrite = s.accessRole === "Administrator" || s.accessRole === "Developer";
+  const canWrite = !owner && !src?.owner && (s.accessRole === "Administrator" || s.accessRole === "Developer");
   const editable = canWrite && !conn?.readOnly && !!type && EDITABLE.has(type) && !systemObject;
   const effType = type ? (showingBody ? `${type} BODY` : type) : null;
 
@@ -405,7 +406,8 @@ function LiveObjectEditor({ connId, object, tabId }: { connId: string; object: s
 
   return (
     <div className="h-full flex flex-col min-h-0 df-fade">
-      {type === "PACKAGE" && (
+      {src?.sourceNote && <p role="status" className="px-4 py-2 text-[12px] text-warn border-b border-bdrsoft">{src.sourceNote}</p>}
+      {!owner && !src?.owner && type === "PACKAGE" && (
         <div role="status" className="px-4 py-2 border-b border-bdrsoft text-[12px] shrink-0 text-mute">
           {presenceError ? "Live presence unavailable; the list may be out of date. Save conflict checks remain active." : peers.length ? (
             <span className="text-warn">Also open in {peers.length} other session{peers.length === 1 ? "" : "s"}: {peers.map((peer, i) => <span key={peer.id}>{i > 0 ? "; " : ""}<strong>{peer.name}{peer.email && peer.email !== peer.name ? " (" + peer.email + ")" : ""}</strong> — {peer.editing ? "editing (unsaved changes)" : "viewing"} {peer.part === "body" ? "body" : "specification"}</span>)}. Coordinate before saving.</span>
@@ -481,7 +483,7 @@ function LiveObjectEditor({ connId, object, tabId }: { connId: string; object: s
               {compiling ? <Loader2 size={15} className="df-spin" /> : <Hammer size={15} className="text-accenthi" />}
             </Btn>
           )}
-          {!editable && loaded && text && (
+          {!owner && !src?.owner && !editable && loaded && text && (
             <Btn
               variant="toolbar"
               title="Load this source into a worksheet to edit and run it"
@@ -552,6 +554,8 @@ function LiveObjectEditor({ connId, object, tabId }: { connId: string; object: s
             <p className="px-4 py-2 text-[11.5px] text-mute">
               {editable
                 ? "Edit the source in place and press Compile (Ctrl+Enter) — the CREATE OR REPLACE is executed and auto-versioned, and errors from USER_ERRORS appear here. Click an error to jump to it and see a local diagnostic hint."
+                : (owner ?? src?.owner)
+                  ? `Source from ${owner ?? src?.owner} shown read-only for inspection.`
                 : conn?.readOnly
                   ? "This connection is read-only — the source is shown for inspection only."
                   : systemObject
@@ -670,7 +674,9 @@ function LiveObjectEditor({ connId, object, tabId }: { connId: string; object: s
  *  The old mock branch (sample tables + canned DDL) was unreachable and is gone. */
 export default function ObjectEditor({ object, tabId }: { object: string; tabId: string }) {
   const s = useStudio();
-  const conn = s.connections.find((c) => c.id === s.activeConnId);
+  const owned = parseOwnedObject(object);
+  const conn = s.connections.find((c) => c.id === (owned?.connId ?? s.activeConnId));
+  if (conn?.live && owned) return <LiveObjectEditor key={object} connId={conn.id} object={owned.name} owner={owned.owner} objectType={owned.type} tabId={tabId} />;
   if (conn?.live) return <LiveObjectEditor key={`${conn.id}.${object}`} connId={conn.id} object={object} tabId={tabId} />;
   return (
     <div className="h-full grid place-items-center p-6 text-center text-[12.5px] text-mute">
