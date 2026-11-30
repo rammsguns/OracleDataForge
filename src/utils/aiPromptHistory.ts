@@ -14,7 +14,9 @@ export const AI_PROMPT_HISTORY_EVENT = 'dataforge-ai-prompt-history';
 export const AI_PROMPT_LIMIT = 100;
 const CHAR_LIMIT = 240000;
 const memory = new Map<string, AiPromptArchive>();
-const stored = new Map<string, string | null>();
+interface Pending { added: Map<string, AiPromptEntry>; removed: Set<string>; clear: boolean }
+const pending = new Map<string, Pending>();
+let sequence = 0;
 
 /** Account separation is a convenience on a trusted browser, not an authorization boundary. */
 export function aiPromptHistoryKey(session: SessionInfo | null): string | null {
@@ -39,35 +41,72 @@ function sanitize(value: unknown): AiPromptEntry[] {
   }).map(({ id, createdAt, question, action, objectName, viewTitle }) => ({ id, createdAt, question, action, objectName, viewTitle }));
 }
 
+const entryKey = (key: string, id: string) => `${key}:entry:${encodeURIComponent(id)}`;
+function parse(raw: string | null, array = false): AiPromptEntry[] {
+  // Malformed data is empty history, not a storage-access failure.
+  try { return raw && raw.length <= (array ? 1600000 : 100000) ? sanitize(array ? JSON.parse(raw) : [JSON.parse(raw)]) : []; }
+  catch { return []; }
+}
+function recent(entries: AiPromptEntry[]): AiPromptEntry[] {
+  return sanitize([...entries].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id)));
+}
+function readStored(key: string) {
+  const prefix = `${key}:entry:`;
+  const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter((item): item is string => !!item && item.startsWith(prefix));
+  const rows = keys.map(storageKey => {
+    const entry = parse(localStorage.getItem(storageKey))[0];
+    return { storageKey, entry: entry && storageKey === entryKey(key, entry.id) ? entry : undefined };
+  });
+  const legacy = parse(localStorage.getItem(key), true);
+  return { rows, legacy, entries: [...rows.flatMap(row => row.entry ? [row.entry] : []), ...legacy] };
+}
+function apply(entries: AiPromptEntry[], change?: Pending): AiPromptEntry[] {
+  return recent(change ? [...change.added.values(), ...(change.clear ? [] : entries.filter(entry => !change.removed.has(entry.id) && !change.added.has(entry.id)))] : entries);
+}
 export function loadAiPrompts(key: string): AiPromptArchive {
-  let raw: string | null;
-  try { raw = localStorage.getItem(key); }
-  catch { return { entries: memory.get(key)?.entries ?? [], persisted: false }; }
-  const pending = memory.get(key);
-  if (pending && !pending.persisted && (!stored.has(key) || raw === stored.get(key))) return pending;
-  stored.set(key, raw);
-  let entries: AiPromptEntry[] = [];
-  // Corrupt history is empty; it does not imply that browser storage is unavailable.
-  try { if (raw && raw.length <= 1600000) entries = sanitize(JSON.parse(raw)); }
-  catch { /* Ignore malformed browser data. The next write replaces it. */ }
-  const result = { entries, persisted: true };
-  memory.set(key, result);
-  return result;
+  try {
+    const result = { entries: apply(readStored(key).entries, pending.get(key)), persisted: !pending.has(key) };
+    memory.set(key, result);
+    return result;
+  } catch { return { entries: apply(memory.get(key)?.entries ?? [], pending.get(key)), persisted: false }; }
 }
 
-export function writeAiPrompts(key: string, entries: AiPromptEntry[]): AiPromptArchive {
-  const result = { entries: sanitize(entries), persisted: true };
+/** Each immutable prompt has its own key: concurrent additions cannot replace another tab's array. */
+function changeAiPrompts(key: string, update: (change: Pending) => void): AiPromptArchive {
+  const previous = loadAiPrompts(key);
+  const change = pending.get(key) ?? { added: new Map<string, AiPromptEntry>(), removed: new Set<string>(), clear: false };
+  update(change);
+  pending.set(key, change);
+  let result: AiPromptArchive = { entries: apply(previous.entries, change), persisted: false };
+  const retained = new Set(result.entries.map(entry => entry.id));
+  for (const id of change.added.keys()) if (!retained.has(id)) change.added.delete(id);
   try {
-    stored.set(key, localStorage.getItem(key));
-    if (result.entries.length) localStorage.setItem(key, JSON.stringify(result.entries));
-    else localStorage.removeItem(key);
-  } catch { result.persisted = false; }
+    const current = readStored(key);
+    if (change.clear) for (const row of current.rows) localStorage.removeItem(row.storageKey);
+    else {
+      // Preserve earlier single-record history when upgrading to per-prompt records.
+      for (const entry of current.legacy) if (!change.removed.has(entry.id) && !localStorage.getItem(entryKey(key, entry.id))) localStorage.setItem(entryKey(key, entry.id), JSON.stringify(entry));
+    }
+    for (const id of change.removed) localStorage.removeItem(entryKey(key, id));
+    for (const entry of change.added.values()) localStorage.setItem(entryKey(key, entry.id), JSON.stringify(entry));
+    localStorage.removeItem(key);
+    const saved = readStored(key);
+    const keep = new Set(recent(saved.entries).map(entry => entry.id));
+    for (const row of saved.rows) if (!row.entry || !keep.has(row.entry.id)) localStorage.removeItem(row.storageKey);
+    result = { entries: recent(readStored(key).entries), persisted: true };
+    pending.delete(key);
+  } catch { /* Retain explicit pending additions/deletions for the page and the next write. */ }
   memory.set(key, result);
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(AI_PROMPT_HISTORY_EVENT));
   return result;
 }
 
+export const removeAiPrompt = (key: string, id: string) => changeAiPrompts(key, change => { change.added.delete(id); change.removed.add(id); });
+export const clearAiPrompts = (key: string) => changeAiPrompts(key, change => { change.clear = true; change.added.clear(); change.removed.clear(); });
 export function rememberAiPrompt(key: string, input: Omit<AiPromptEntry, 'id' | 'createdAt'>): AiPromptArchive {
-  const id = globalThis.crypto?.randomUUID?.() ?? `prompt-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  return writeAiPrompts(key, [{ ...input, id, createdAt: new Date().toISOString() }, ...loadAiPrompts(key).entries]);
+  const now = Date.now(), random = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+  const id = `${now}-${String(++sequence).padStart(8, '0')}-${random}`;
+  const entry = sanitize([{ ...input, id, createdAt: new Date(now).toISOString() }])[0];
+  if (!entry) return loadAiPrompts(key);
+  return changeAiPrompts(key, change => { change.added.set(id, entry); change.removed.delete(id); });
 }

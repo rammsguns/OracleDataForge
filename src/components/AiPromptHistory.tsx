@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Clock3, Search, Trash2 } from 'lucide-react';
 import { AI_TASKS } from '../utils/ai';
-import { AI_PROMPT_HISTORY_EVENT, AI_PROMPT_LIMIT, loadAiPrompts, writeAiPrompts, type AiPromptEntry } from '../utils/aiPromptHistory';
+import { AI_PROMPT_HISTORY_EVENT, AI_PROMPT_LIMIT, clearAiPrompts, loadAiPrompts, removeAiPrompt, type AiPromptEntry } from '../utils/aiPromptHistory';
 import { Btn, inputCls, Modal } from './ui';
 
 export default function AiPromptHistory({ storageKey, busy, onReuse }: { storageKey: string; busy: boolean; onReuse: (entry: AiPromptEntry) => void }) {
@@ -11,7 +11,7 @@ export default function AiPromptHistory({ storageKey, busy, onReuse }: { storage
   const [clearing, setClearing] = useState(false);
   useEffect(() => {
     const refresh = () => setArchive(loadAiPrompts(storageKey));
-    const changed = (event: StorageEvent) => { if (event.key === storageKey || event.key === null) refresh(); };
+    const changed = (event: StorageEvent) => { if (event.key === storageKey || event.key?.startsWith(`${storageKey}:entry:`) || event.key === null) refresh(); };
     refresh();
     window.addEventListener(AI_PROMPT_HISTORY_EVENT, refresh);
     window.addEventListener('storage', changed);
@@ -19,7 +19,6 @@ export default function AiPromptHistory({ storageKey, busy, onReuse }: { storage
   }, [storageKey]);
   const filter = query.trim().toLowerCase();
   const entries = archive.entries.filter(entry => [entry.question, entry.objectName, entry.viewTitle, AI_TASKS.find(task => task.id === entry.action)!.label].some(value => value.toLowerCase().includes(filter)));
-  const remove = (id: string) => writeAiPrompts(storageKey, loadAiPrompts(storageKey).entries.filter(entry => entry.id !== id));
   const close = () => { setOpen(false); setClearing(false); };
   return <>
     <Btn onClick={() => setOpen(true)} title="Prompt history"><Clock3 size={12} />History{archive.entries.length ? ` (${archive.entries.length})` : ''}</Btn>
@@ -33,7 +32,7 @@ export default function AiPromptHistory({ storageKey, busy, onReuse }: { storage
         </div>
         {clearing && <div className="rounded border border-bdr p-3 space-y-2 text-[12px]">
           <p>Delete all saved prompts for this account in this browser?</p>
-          <div className="flex flex-wrap gap-2"><Btn variant="danger" onClick={() => { writeAiPrompts(storageKey, []); setClearing(false); }}>Delete all prompts</Btn><Btn onClick={() => setClearing(false)}>Keep history</Btn></div>
+          <div className="flex flex-wrap gap-2"><Btn variant="danger" onClick={() => { clearAiPrompts(storageKey); setClearing(false); }}>Delete all prompts</Btn><Btn onClick={() => setClearing(false)}>Keep history</Btn></div>
         </div>}
         <p className="text-[11px] text-mute">Reuse loads the question, task, and object for review. Your current connection and attachments apply. Click Ask to send.</p>
         <div className="space-y-2" aria-label="Saved AI prompts">
@@ -42,7 +41,7 @@ export default function AiPromptHistory({ storageKey, busy, onReuse }: { storage
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-mute"><time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString()}</time><span className="text-accenthi">{AI_TASKS.find(task => task.id === entry.action)!.label}</span>{entry.viewTitle && <span className="break-all">{entry.viewTitle}</span>}</div>
             {entry.objectName && <p className="font-mono text-[11px] mt-1 break-all">{entry.objectName}</p>}
             <p className="whitespace-pre-wrap break-words text-[12px] my-2 max-h-48 overflow-auto">{entry.question}</p>
-            <div className="flex flex-wrap gap-2"><Btn disabled={busy} variant="outline" onClick={() => { onReuse(entry); close(); }}>Reuse prompt</Btn><Btn onClick={() => remove(entry.id)} aria-label="Delete saved prompt"><Trash2 size={12} />Delete</Btn></div>
+            <div className="flex flex-wrap gap-2"><Btn disabled={busy} variant="outline" onClick={() => { onReuse(entry); close(); }}>Reuse prompt</Btn><Btn onClick={() => removeAiPrompt(storageKey, entry.id)} aria-label={`Delete saved prompt: ${entry.question.slice(0, 120)}${entry.objectName ? ` · ${entry.objectName}` : ''} · ${new Date(entry.createdAt).toLocaleString()}`}><Trash2 size={12} />Delete</Btn></div>
           </article>)}
         </div>
       </div>

@@ -263,7 +263,9 @@ test('prompt history survives assistant remounts, searches, reuses without sendi
   await click('History (1)'); await renderAccount('bob@example.com');
   assert.equal(host.querySelector('[role="dialog"]'), null);
   await click('History'); assert.doesNotMatch(host.querySelector('[aria-label="Saved AI prompts"]')!.textContent!, /billing/);
-  await renderAccount('alice@example.com'); await click('History (1)'); await click('Delete');
+  await renderAccount('alice@example.com'); await click('History (1)');
+  assert.match(host.querySelector('[aria-label^="Delete saved prompt:"]')!.getAttribute('aria-label')!, /Document billing package[\s\S]*APP.PKG/);
+  await click('Delete');
   assert.match(host.textContent!, /No saved prompts yet/);
 });
 
