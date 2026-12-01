@@ -9,6 +9,7 @@ function tool(name: string, description: string, properties: Record<string, unkn
   return { type: 'function', function: { name, description, parameters: { type: 'object', properties, required, additionalProperties: false } } };
 }
 export const AI_TOOLS: ToolDefinition[] = [
+  tool('search_source', 'Locate a named routine or SQL fragment using a literal case-insensitive source search. Read the returned LINE with object_source startLine, then follow nextStartLine through the implementation.', { ...objectFields, part: { type: 'string', enum: ['PACKAGE', 'PACKAGE BODY', 'PROCEDURE', 'FUNCTION', 'TRIGGER', 'TYPE', 'TYPE BODY'] }, search: string, startLine: { type: 'integer', minimum: 1 } }, ['name', 'part', 'search']),
   tool('database_overview', 'Identify the selected Oracle database and visible schema object counts. No credentials.'),
   tool('find_objects', 'Search visible dictionary objects by name, not application rows. Use % as wildcard.', { owner: string, pattern: string, type: string }),
   tool('object_source', 'Read stored PL/SQL with line numbers. Fetch specification and body separately. Follow nextStartLine until complete before documenting a whole package. Wrapped source cannot be explained.', { ...objectFields, part: { type: 'string', enum: ['PACKAGE', 'PACKAGE BODY', 'PROCEDURE', 'FUNCTION', 'TRIGGER', 'TYPE', 'TYPE BODY'] }, startLine: { type: 'integer', minimum: 1 }, lines: { type: 'integer', minimum: 1, maximum: 300 } }, ['name', 'part']),
@@ -78,6 +79,14 @@ export async function runAiTool(name: string, args: Record<string, unknown>, sch
       objects: await rows('ALL_OBJECTS', 'SELECT object_type, status, COUNT(*) AS OBJECT_COUNT FROM all_objects WHERE owner = :owner GROUP BY object_type, status ORDER BY object_type', { owner }),
     };
     case 'find_objects': return rows('ALL_OBJECTS', "SELECT owner, object_name, object_type, status, TO_CHAR(last_ddl_time,'YYYY-MM-DD HH24:MI:SS') AS LAST_DDL_TIME FROM all_objects WHERE owner = :owner AND UPPER(object_name) LIKE :pattern AND (:type = '%' OR object_type = :type) ORDER BY object_name, object_type", { owner, pattern: pattern(args.pattern), type: pattern(args.type) }, 100);
+    case 'search_source': {
+      if (!['PACKAGE', 'PACKAGE BODY', 'PROCEDURE', 'FUNCTION', 'TRIGGER', 'TYPE', 'TYPE BODY'].includes(String(args.part))) throw new Error('Invalid source part.');
+      if (typeof args.search !== 'string' || !args.search.trim() || args.search.length > 200) throw new Error('Supply a source search of 1–200 characters.');
+      const start = args.startLine ?? 1;
+      if (!Number.isSafeInteger(start) || Number(start) < 1) throw new Error('Invalid source page.');
+      const result = await rows('ALL_SOURCE literal search', 'SELECT type, line, text FROM all_source WHERE owner = :owner AND name = :name AND type = :part AND line >= :startLine AND INSTR(LOWER(text), LOWER(:search)) > 0 ORDER BY line', { ...binds(), part: String(args.part), startLine: Number(start), search: args.search }, 40);
+      return { ...result, owner, name: object(), part: args.part, nextStartLine: result.truncated && result.rows?.length ? Number(result.rows.at(-1)?.LINE) + 1 : null };
+    }
     case 'object_source': {
       if (!['PACKAGE', 'PACKAGE BODY', 'PROCEDURE', 'FUNCTION', 'TRIGGER', 'TYPE', 'TYPE BODY'].includes(String(args.part))) throw new Error('Invalid source part.');
       const start = args.startLine ?? 1, count = args.lines ?? 300;
@@ -120,6 +129,15 @@ export async function runAiTool(name: string, args: Record<string, unknown>, sch
 export function boundToolResult(value: unknown, maxChars = 22000): string {
   const text = JSON.stringify(value);
   if (text.length <= maxChars) return text;
+  // Preserve whole source lines and a usable continuation when clipping a page.
+  const source = value as { evidence?: string; rows?: Record<string, unknown>[]; nextStartLine?: number | null } | null;
+  if (source?.evidence?.startsWith('ALL_SOURCE') && Array.isArray(source.rows)) {
+    for (let count = source.rows.length - 1; count >= 0; count--) {
+      const page = { ...source, rows: source.rows.slice(0, count), truncated: true, nextStartLine: Number(source.rows[count].LINE) };
+      const encoded = JSON.stringify(page);
+      if (encoded.length <= maxChars) return encoded;
+    }
+  }
   const warning = 'Partial evidence excerpt. Narrow the request or fetch a smaller source page.';
   let low = 0, high = Math.min(text.length, maxChars);
   const wrap = (end: number) => JSON.stringify({ truncated: true, warning, excerpt: text.slice(0, end) });
