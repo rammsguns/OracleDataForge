@@ -9,7 +9,7 @@ function tool(name: string, description: string, properties: Record<string, unkn
   return { type: 'function', function: { name, description, parameters: { type: 'object', properties, required, additionalProperties: false } } };
 }
 export const AI_TOOLS: ToolDefinition[] = [
-  tool('search_source', 'Locate a named routine or SQL fragment using a literal case-insensitive source search. Read the returned LINE with object_source startLine, then follow nextStartLine through the implementation.', { ...objectFields, part: string, search: string, startLine: { type: 'integer', minimum: 1 } }, ['name', 'part', 'search']),
+  tool('search_source', 'Locate a named routine or SQL fragment using a literal case-insensitive source search. Read the returned LINE with object_source startLine, then follow nextStartLine through the implementation.', { ...objectFields, part: { type: 'string', enum: ['PACKAGE', 'PACKAGE BODY', 'PROCEDURE', 'FUNCTION', 'TRIGGER', 'TYPE', 'TYPE BODY'] }, search: string, startLine: { type: 'integer', minimum: 1 } }, ['name', 'part', 'search']),
   tool('database_overview', 'Identify the selected Oracle database and visible schema object counts. No credentials.'),
   tool('find_objects', 'Search visible dictionary objects by name, not application rows. Use % as wildcard.', { owner: string, pattern: string, type: string }),
   tool('object_source', 'Read stored PL/SQL with line numbers. Fetch specification and body separately. Follow nextStartLine until complete before documenting a whole package. Wrapped source cannot be explained.', { ...objectFields, part: { type: 'string', enum: ['PACKAGE', 'PACKAGE BODY', 'PROCEDURE', 'FUNCTION', 'TRIGGER', 'TYPE', 'TYPE BODY'] }, startLine: { type: 'integer', minimum: 1 }, lines: { type: 'integer', minimum: 1, maximum: 300 } }, ['name', 'part']),
@@ -132,7 +132,7 @@ export function boundToolResult(value: unknown, maxChars = 22000): string {
   // Preserve whole source lines and a usable continuation when clipping a page.
   const source = value as { evidence?: string; rows?: Record<string, unknown>[]; nextStartLine?: number | null } | null;
   if (source?.evidence?.startsWith('ALL_SOURCE') && Array.isArray(source.rows)) {
-    for (let count = source.rows.length - 1; count > 0; count--) {
+    for (let count = source.rows.length - 1; count >= 0; count--) {
       const page = { ...source, rows: source.rows.slice(0, count), truncated: true, nextStartLine: Number(source.rows[count].LINE) };
       const encoded = JSON.stringify(page);
       if (encoded.length <= maxChars) return encoded;

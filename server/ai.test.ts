@@ -256,6 +256,12 @@ test('oversized source search results retain whole matches and resume at the fir
   assert.equal(result.nextStartLine, rows[result.rows.length].LINE);
 });
 
+test('a single oversized source line retains a structured continuation without a partial line', () => {
+  const encoded = boundToolResult({ evidence: 'ALL_SOURCE', rows: [{ LINE: 42, TEXT: 'x'.repeat(30000) }], nextStartLine: null }, 2000);
+  assert.ok(encoded.length <= 2000);
+  assert.deepEqual(JSON.parse(encoded), { evidence: 'ALL_SOURCE', rows: [], nextStartLine: 42, truncated: true });
+});
+
 test('evidence clipping remains valid JSON within budget even with escaped characters', () => {
   const result = boundToolResult({ rows: ['"\\\n'.repeat(30000)] }, 2000);
   assert.ok(result.length <= 2000); assert.equal(JSON.parse(result).truncated, true);
