@@ -187,6 +187,11 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.4 — 2026-12-01</div>
+              <ul className="list-disc pl-4 space-y-1 mb-3">
+                <li>Improve AI SQL proposals with lossless CLOB aggregation guidance, stable ordering, and explicit output-format changes.</li>
+                <li>Inspect key constraints and character-length semantics, and distinguish proposed SQL from executed tests.</li>
+              </ul>
               <div className="font-mono text-accenthi">1.4.3 — 2026-11-30</div>
               <ul className="list-disc pl-5 space-y-1 mt-1 mb-3">
                 <li>Find named PL/SQL routines directly and preserve source continuation when AI evidence is clipped.</li>

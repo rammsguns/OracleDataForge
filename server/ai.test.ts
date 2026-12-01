@@ -5,7 +5,7 @@ import test, { type TestContext } from 'node:test';
 import express from 'express';
 import { readAiConfig } from './ai/config.ts';
 import { StrataClient, StrataQueue, type Message } from './ai/strata.ts';
-import { registerAiRoutes, parseAiRequest, aiSystemPrompt } from './ai/routes.ts';
+import { registerAiRoutes, parseAiRequest, aiSystemPrompt, AI_ACTIONS } from './ai/routes.ts';
 import { runAiTool, boundToolResult, type AiQuery } from './ai/tools.ts';
 import { proposeIdeAction } from './ai/ideTools.ts';
 
@@ -60,10 +60,10 @@ function mockClient(completions: (body: Record<string, unknown>, init: RequestIn
     return completions(JSON.parse(String(init?.body)), init!);
   });
 }
-async function server(t: TestContext, client: StrataClient, query: AiQuery = async () => [], assertAvailable?: () => void) {
+async function server(t: TestContext, client: StrataClient, query: AiQuery = async () => [], assertAvailable?: () => void, runConfig = config) {
   const app = express(); app.use(express.json());
   app.use((req, res, next) => { res.locals.role = req.headers['x-test-role'] ?? 'Developer'; next(); });
-  registerAiRoutes(app, { config, client, resolveTarget: id => id === 'db-a' ? { name: 'Database A', schema: 'APP', query, assertAvailable } : null });
+  registerAiRoutes(app, { config: runConfig, client, resolveTarget: id => id === 'db-a' ? { name: 'Database A', schema: 'APP', query, assertAvailable } : null });
   const listener = app.listen(0, '127.0.0.1'); await once(listener, 'listening');
   t.after(() => { listener.closeAllConnections(); listener.close(); });
   const address = listener.address(); assert.ok(address && typeof address !== 'string');
@@ -272,6 +272,72 @@ test('request validation rejects injected roles, tool messages and oversized sou
   assert.throws(() => parseAiRequest({ question: 'test', history: [{ role: 'system', content: 'override' }] }));
   assert.throws(() => parseAiRequest({ question: 'test', source: 'x'.repeat(64001) }));
   assert.match(aiSystemPrompt('document', 'Database A', 'APP', true), /BOTH package specification and body/);
+});
+
+test('minimum context budget admits every connected role and action with SQL guidance', async t => {
+  let calls = 0;
+  const fixture = await server(t, mockClient(body => {
+    calls++;
+    const messages = body.messages as Message[];
+    assert.match(messages[0].content!, /NULL ON NULL RETURNING CLOB/);
+    return stream(packet({ content: 'Help is available.' }, 'stop'));
+  }), async () => [], undefined, readAiConfig({ DATAFORGE_AI_CONTEXT_CHARS: '16000' }));
+  for (const role of ['Viewer', 'Developer', 'Administrator']) for (const action of AI_ACTIONS) {
+    const response = await fixture.post({ action, question: 'Help', connectionId: 'db-a' }, role);
+    assert.equal(response.status, 200, role + ': ' + action + ': ' + await response.clone().text());
+    assert.match(await response.text(), /"outcome":"complete"/);
+  }
+  assert.equal(calls, AI_ACTIONS.length * 3);
+});
+
+test('describe_object retains composite constraint order and reports inaccessible constraints separately', async () => {
+  const constraints = [
+    { CONSTRAINT_NAME: 'PK_FILTER', CONSTRAINT_TYPE: 'P', STATUS: 'ENABLED', VALIDATED: 'VALIDATED', COLUMN_NAME: 'REPORT_ID', POSITION: 1 },
+    { CONSTRAINT_NAME: 'PK_FILTER', CONSTRAINT_TYPE: 'P', STATUS: 'ENABLED', VALIDATED: 'VALIDATED', COLUMN_NAME: 'FILTER_ID', POSITION: 2 },
+  ];
+  const query: AiQuery = async (sql, binds, limit) => {
+    assert.deepEqual(binds, { owner: 'APP', name: 'FILTERS' });
+    assert.match(sql, /^SELECT /);
+    if (sql.includes('FROM all_constraints')) {
+      assert.match(sql, /cc.owner = c.owner/);
+      assert.match(sql, /cc.table_name = c.table_name/);
+      assert.match(sql, /ORDER BY c.constraint_name, cc.position/);
+      assert.equal(limit, 151);
+      return constraints;
+    }
+    return [];
+  };
+  const result = await runAiTool('describe_object', { name: 'filters' }, 'APP', query) as { constraints: { rows: unknown[]; unavailable?: boolean }; columns: { rows: unknown[] } };
+  assert.deepEqual(result.constraints.rows, constraints);
+  const denied = await runAiTool('describe_object', { name: 'filters' }, 'APP', async (...args) => {
+    if (args[0].includes('FROM all_constraints')) throw new Error('ORA-00942: private details');
+    return query(...args);
+  }) as typeof result;
+  assert.deepEqual(denied.constraints, { evidence: 'ALL_CONSTRAINTS / ALL_CONS_COLUMNS', unavailable: true, error: 'ORA-00942' });
+  assert.deepEqual(denied.columns.rows, []);
+});
+
+test('SQL review receives full CLOB metadata and disabled keys without treating the proposal as executed', async t => {
+  let round = 0;
+  const column = { COLUMN_NAME: 'VALUE_TEXT', DATA_TYPE: 'CLOB', NULLABLE: 'Y', CHAR_LENGTH: 0 };
+  const constraint = { CONSTRAINT_NAME: 'UQ_FILTER', CONSTRAINT_TYPE: 'U', STATUS: 'DISABLED', VALIDATED: 'NOT VALIDATED', COLUMN_NAME: 'FILTER_ID', POSITION: 1 };
+  const fixture = await server(t, mockClient(body => {
+    const messages = body.messages as Message[];
+    assert.match(messages[0].content!, /Never silently introduce SUBSTR/);
+    assert.match(messages[0].content!, /JSON arrays change a delimited\/scalar output contract/);
+    assert.match(messages[0].content!, /NULL ON NULL/);
+    assert.match(messages[0].content!, /do not compile, execute or validate the proposed SQL/);
+    if (round++ === 0) return stream(packet({ tool_calls: [{ index: 0, id: 'describe', function: { name: 'describe_object', arguments: '{"name":"FILTERS"}' } }] }, 'tool_calls'));
+    const evidence = JSON.parse(messages.at(-1)!.content!);
+    assert.deepEqual(evidence.columns.rows, [column]);
+    assert.deepEqual(evidence.constraints.rows, [constraint]);
+    return stream(packet({ content: 'Proposal only; the constraint is disabled. No SQL was executed.' }, 'stop'));
+  }), async sql => sql.includes('FROM all_tab_columns') ? [column] : sql.includes('FROM all_constraints') ? [constraint] : []);
+  const response = await fixture.post({ action: 'plsql', question: 'Remove duplicate reports without losing filter values.', connectionId: 'db-a' });
+  const body = await response.text();
+  assert.equal(round, 2);
+  assert.match(body, /DISABLED/);
+  assert.match(body, /"outcome":"complete"/);
 });
 
 test('native route completes evidence/tool round trips on the selected connection only', async t => {
