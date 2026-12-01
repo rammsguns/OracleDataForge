@@ -95,3 +95,102 @@ test('legacy foreign-source tabs remain read-only and refresh using the resolved
   await act(async () => (refresh as unknown as HTMLButtonElement).click());
   assert.deepEqual(source.mock.calls.at(-1)!.arguments, ['reader', 'ADT_PKB_ACTIVO_FIJO', 'PACKAGE', 'CAPP']);
 });
+
+function setTextareaValue(ta: HTMLTextAreaElement, nextValue: string, caret = nextValue.length) {
+  const proto = browser.HTMLTextAreaElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  setter?.call(ta, nextValue);
+  ta.selectionStart = ta.selectionEnd = caret;
+  ta.dispatchEvent(new browser.Event('input', { bubbles: true }) as unknown as Event);
+}
+
+function keydown(ta: HTMLTextAreaElement, init: { key: string; ctrlKey?: boolean; shiftKey?: boolean }) {
+  ta.dispatchEvent(new browser.KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true }) as unknown as Event);
+}
+
+test('Ctrl+Z undo and Ctrl+Y redo work across Enter, Tab, and spec/body switches when editing a package', async t => {
+  const spec0 = 'CREATE OR REPLACE PACKAGE UNDO_PKG AS\nEND;';
+  const body0 = 'CREATE OR REPLACE PACKAGE BODY UNDO_PKG AS\nEND;';
+  t.mock.method(api, 'source', async () => ({ name: 'UNDO_PKG', type: 'PACKAGE', source: spec0, bodySource: body0 }));
+  t.mock.method(api, 'packagePresence', async () => ({ peers: [] }));
+  t.mock.method(globalThis, 'fetch', async () => new Response('{}'));
+  const studio = { activeConnId: 'test', accessRole: 'Developer', connections: [{ id: 'test', name: 'Test', live: true, readOnly: false }], setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div'); browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  await act(async () => { root.render(<StudioSnapshot value={studio}><ObjectEditor object="UNDO_PKG" tabId="undo-pkg" /></StudioSnapshot>); });
+
+  const ta = () => host.querySelector('textarea')! as unknown as HTMLTextAreaElement;
+  assert.equal(ta().value, spec0);
+
+  // Press Enter after "AS" (auto-indent) then Tab, then undo both with Ctrl+Z
+  await act(async () => {
+    ta().selectionStart = ta().selectionEnd = 'CREATE OR REPLACE PACKAGE UNDO_PKG AS'.length;
+    keydown(ta(), { key: 'Enter' });
+  });
+  const afterEnter = 'CREATE OR REPLACE PACKAGE UNDO_PKG AS\n  \nEND;';
+  assert.equal(ta().value, afterEnter);
+
+  await act(async () => {
+    ta().selectionStart = ta().selectionEnd = 'CREATE OR REPLACE PACKAGE UNDO_PKG AS\n  '.length;
+    keydown(ta(), { key: 'Tab' });
+  });
+  const afterTab = 'CREATE OR REPLACE PACKAGE UNDO_PKG AS\n    \nEND;';
+  assert.equal(ta().value, afterTab);
+
+  // Switch to body, type an edit, then switch back to spec
+  const bodyTab = [...host.querySelectorAll('button')].find(b => b.getAttribute('title') === 'Body')!;
+  const specTab = [...host.querySelectorAll('button')].find(b => b.getAttribute('title') === 'Specification')!;
+  await act(async () => bodyTab.click());
+  assert.equal(ta().value, body0);
+  const body1 = 'CREATE OR REPLACE PACKAGE BODY UNDO_PKG AS\n  PROCEDURE p IS BEGIN NULL; END;\nEND;';
+  await act(async () => setTextareaValue(ta(), body1));
+  assert.equal(ta().value, body1);
+
+  await act(async () => specTab.click());
+  assert.equal(ta().value, afterTab);
+
+  // Undo Tab, then undo Enter in spec
+  await act(async () => keydown(ta(), { key: 'z', ctrlKey: true }));
+  assert.equal(ta().value, afterEnter);
+  await act(async () => keydown(ta(), { key: 'z', ctrlKey: true }));
+  assert.equal(ta().value, spec0);
+
+  // Redo Enter with Ctrl+Y
+  await act(async () => keydown(ta(), { key: 'y', ctrlKey: true }));
+  assert.equal(ta().value, afterEnter);
+
+  // Switch back to body and verify body undo history was also preserved
+  await act(async () => bodyTab.click());
+  assert.equal(ta().value, body1);
+  await act(async () => keydown(ta(), { key: 'z', ctrlKey: true }));
+  assert.equal(ta().value, body0);
+});
+
+for (const objType of ['FUNCTION', 'PROCEDURE', 'TRIGGER'] as const) {
+  test(`Ctrl+Z undo works after Enter and Tab when editing a ${objType}`, async t => {
+    const objName = `TEST_${objType}`;
+    const initial = `CREATE OR REPLACE ${objType} ${objName} AS`;
+    t.mock.method(api, 'source', async () => ({ name: objName, type: objType, source: initial }));
+    const studio = { activeConnId: 'test', accessRole: 'Developer', connections: [{ id: 'test', name: 'Test', live: true, readOnly: false }], setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
+    const host = browser.document.createElement('div'); browser.document.body.append(host);
+    const root = createRoot(host as unknown as HTMLElement);
+    t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+    await act(async () => { root.render(<StudioSnapshot value={studio}><ObjectEditor object={objName} tabId={`undo-${objType}`} /></StudioSnapshot>); });
+
+    const ta = host.querySelector('textarea')! as unknown as HTMLTextAreaElement;
+    assert.equal(ta.value, initial);
+
+    await act(async () => {
+      ta.selectionStart = ta.selectionEnd = initial.length;
+      keydown(ta, { key: 'Enter' });
+    });
+    const afterEnter = `${initial}\n  `;
+    assert.equal(ta.value, afterEnter);
+
+    await act(async () => keydown(ta, { key: 'z', ctrlKey: true }));
+    assert.equal(ta.value, initial);
+    await act(async () => keydown(ta, { key: 'z', ctrlKey: true, shiftKey: true }));
+    assert.equal(ta.value, afterEnter);
+  });
+}

@@ -1,5 +1,6 @@
 import HorizontalScrollbar from "./HorizontalScrollbar";
 import { useCodeCompletion } from "./useCodeCompletion";
+import { useEditorUndo } from "./useEditorUndo";
 import { useEditorTools } from "./EditorTools";
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { tokenize } from "../utils/sql";
@@ -23,19 +24,22 @@ export default function SqlEditor({
   errorLine,
   onRun,
   onSelectionChange,
+  historyKey,
 }: {
   value: string;
   onChange: (v: string) => void;
   errorLine?: number | null;
   onRun?: () => void;
   onSelectionChange?: (start: number, end: number) => void;
+  historyKey?: string;
 }) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const editor = useEditorTools(value, taRef, errorLine);
   const LINE_H = editor.lineHeight;
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
-  const completion = useCodeCompletion(taRef, value, onChange);
+  const undoHistory = useEditorUndo({ value, onChange, taRef, historyKey });
+  const completion = useCodeCompletion(taRef, value, undoHistory.recordChange);
 
   const lines = value.split("\n");
   const tokens = useMemo(() => tokenize(value), [value]);
@@ -58,6 +62,10 @@ export default function SqlEditor({
   useEffect(syncScroll);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (undoHistory.onKeyDown(e)) {
+      completion.close();
+      return;
+    }
     if (completion.onKeyDown(e)) return;
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
@@ -68,7 +76,11 @@ export default function SqlEditor({
       e.preventDefault();
       const ta = e.currentTarget;
       const { selectionStart: s, selectionEnd: en } = ta;
-      onChange(value.slice(0, s) + "  " + value.slice(en));
+      undoHistory.recordChange(value.slice(0, s) + "  " + value.slice(en), {
+        discrete: true,
+        selectionStart: s + 2,
+        selectionEnd: s + 2,
+      });
       requestAnimationFrame(() => { ta.selectionStart = ta.selectionEnd = s + 2; });
     }
   };
@@ -137,7 +149,7 @@ export default function SqlEditor({
           value={value}
           {...completion.inputProps}
           onKeyDown={onKeyDown}
-          onSelect={e => onSelectionChange?.(e.currentTarget.selectionStart, e.currentTarget.selectionEnd)}
+          onSelect={e => { undoHistory.syncSelection(); onSelectionChange?.(e.currentTarget.selectionStart, e.currentTarget.selectionEnd); }}
           onScroll={() => { syncScroll(); completion.close(); }}
           wrap="off"
           spellCheck={false}

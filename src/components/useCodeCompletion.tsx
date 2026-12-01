@@ -1,7 +1,8 @@
 import { useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { getCompletions, type Completion } from '../utils/completions';
+import type { UndoChangeMeta } from './useEditorUndo';
 
-export function useCodeCompletion(ref: RefObject<HTMLTextAreaElement | null>, value: string, onChange: (v: string) => void, readOnly = false) {
+export function useCodeCompletion(ref: RefObject<HTMLTextAreaElement | null>, value: string, onChange: (v: string, meta?: UndoChangeMeta) => void, readOnly = false) {
   const id = useId();
   const composing = useRef(false);
   const [state, setState] = useState<(NonNullable<ReturnType<typeof getCompletions>> & { source: string; caret: number; selected: number; top: number; left: number; height: number }) | null>(null);
@@ -25,9 +26,10 @@ export function useCodeCompletion(ref: RefObject<HTMLTextAreaElement | null>, va
     if (!ac || !ta || ta.selectionStart !== ac.caret || ta.selectionEnd !== ac.caret) return close();
     const indent = value.slice(0, ac.start).split('\n').at(-1)?.match(/^\s*/)?.[0] ?? '';
     const text = item.text.replace(/\n/g, '\n' + indent);
-    onChange(value.slice(0, ac.start) + text + value.slice(ac.end));
+    const caret = ac.start + text.length;
+    onChange(value.slice(0, ac.start) + text + value.slice(ac.end), { discrete: true, selectionStart: caret, selectionEnd: caret });
     close();
-    requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(ac.start + text.length, ac.start + text.length); });
+    requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(caret, caret); });
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || composing.current || readOnly) return false;
