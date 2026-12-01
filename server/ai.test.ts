@@ -5,7 +5,7 @@ import test, { type TestContext } from 'node:test';
 import express from 'express';
 import { readAiConfig } from './ai/config.ts';
 import { StrataClient, StrataQueue, type Message } from './ai/strata.ts';
-import { registerAiRoutes, parseAiRequest, aiSystemPrompt } from './ai/routes.ts';
+import { registerAiRoutes, parseAiRequest, aiSystemPrompt, AI_ACTIONS } from './ai/routes.ts';
 import { runAiTool, boundToolResult, type AiQuery } from './ai/tools.ts';
 import { proposeIdeAction } from './ai/ideTools.ts';
 
@@ -60,10 +60,10 @@ function mockClient(completions: (body: Record<string, unknown>, init: RequestIn
     return completions(JSON.parse(String(init?.body)), init!);
   });
 }
-async function server(t: TestContext, client: StrataClient, query: AiQuery = async () => [], assertAvailable?: () => void) {
+async function server(t: TestContext, client: StrataClient, query: AiQuery = async () => [], assertAvailable?: () => void, runConfig = config) {
   const app = express(); app.use(express.json());
   app.use((req, res, next) => { res.locals.role = req.headers['x-test-role'] ?? 'Developer'; next(); });
-  registerAiRoutes(app, { config, client, resolveTarget: id => id === 'db-a' ? { name: 'Database A', schema: 'APP', query, assertAvailable } : null });
+  registerAiRoutes(app, { config: runConfig, client, resolveTarget: id => id === 'db-a' ? { name: 'Database A', schema: 'APP', query, assertAvailable } : null });
   const listener = app.listen(0, '127.0.0.1'); await once(listener, 'listening');
   t.after(() => { listener.closeAllConnections(); listener.close(); });
   const address = listener.address(); assert.ok(address && typeof address !== 'string');
@@ -272,6 +272,22 @@ test('request validation rejects injected roles, tool messages and oversized sou
   assert.throws(() => parseAiRequest({ question: 'test', history: [{ role: 'system', content: 'override' }] }));
   assert.throws(() => parseAiRequest({ question: 'test', source: 'x'.repeat(64001) }));
   assert.match(aiSystemPrompt('document', 'Database A', 'APP', true), /BOTH package specification and body/);
+});
+
+test('minimum context budget admits connected Viewer requests with SQL guidance', async t => {
+  let calls = 0;
+  const fixture = await server(t, mockClient(body => {
+    calls++;
+    const messages = body.messages as Message[];
+    assert.match(messages[0].content!, /NULL ON NULL RETURNING CLOB/);
+    return stream(packet({ content: 'Help is available.' }, 'stop'));
+  }), async () => [], undefined, readAiConfig({ DATAFORGE_AI_CONTEXT_CHARS: '16000' }));
+  for (const action of AI_ACTIONS) {
+    const response = await fixture.post({ action, question: 'Help', connectionId: 'db-a' }, 'Viewer');
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.match(await response.text(), /"outcome":"complete"/);
+  }
+  assert.equal(calls, AI_ACTIONS.length);
 });
 
 test('describe_object retains composite constraint order and reports inaccessible constraints separately', async () => {
