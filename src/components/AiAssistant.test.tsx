@@ -11,6 +11,7 @@ const { createRoot } = await import('react-dom/client');
 const { StudioSnapshot, useStudio } = await import('../state/store');
 const { default: AiAssistant } = await import('./AiAssistant');
 const { default: AiMarkdown } = await import('./AiMarkdown');
+const { aiConversations, aiPromptHistoryKey, loadAiPrompts, rememberAiPrompt } = await import('../utils/aiPromptHistory');
 after(async () => { await browser.happyDOM.close(); });
 const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
 const caps = { enabled: true, ready: true, model: 'local-model', databaseTools: true, detail: 'ready' };
@@ -28,8 +29,14 @@ function setup(t: TestContext) {
     const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label || item.getAttribute('aria-label') === label);
     assert.ok(button, `Missing button: ${label}`); await act(async () => button.click());
   };
+  const input = async (label: string, value: string) => act(async () => {
+    const field = host.querySelector(`[aria-label="${label}"]`)!;
+    const prototype = field.tagName === 'TEXTAREA' ? browser.HTMLTextAreaElement.prototype : browser.HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new browser.Event('input', { bubbles: true }));
+  });
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
-  return { host, root, studio, render, click, opened, openedTargets };
+  return { host, root, studio, render, click, input, opened, openedTargets };
 }
 
 test('AI document workflow attaches source, displays evidence and opens proposed code without execution', async t => {
@@ -247,14 +254,16 @@ test('prompt history survives assistant remounts, searches, reuses without sendi
   await click('Ask');
   assert.equal(chatCalls, 1);
   assert.equal(requests[0].viewContext, undefined);
-  assert.doesNotMatch([...Array(localStorage.length)].map((_, i) => localStorage.getItem(localStorage.key(i)!)).join(''), /PRIVATE SOURCE|PRIVATE SNAPSHOT|PRIVATE ANSWER/);
+  const stored = [...Array(localStorage.length)].map((_, i) => localStorage.getItem(localStorage.key(i)!)).join('');
+  assert.doesNotMatch(stored, /PRIVATE SOURCE|PRIVATE SNAPSHOT/); assert.match(stored, /PRIVATE ANSWER/);
   await click('New');
   await act(async () => root.render(null));
   await renderAccount('alice@example.com'); await click('History (1)');
-  assert.ok(host.querySelector('[role="dialog"][aria-label="AI prompt history"]'));
-  await input('Search AI prompt history', 'unmatched'); assert.match(host.textContent!, /No matching prompts/);
-  await input('Search AI prompt history', 'Billing editor'); assert.match(host.textContent!, /exception behavior/);
-  await input('Search AI prompt history', 'APP.PKG'); assert.match(host.textContent!, /exception behavior/);
+  assert.ok(host.querySelector('[role="dialog"][aria-label="AI conversation history"]'));
+  await input('Search AI history', 'unmatched'); assert.match(host.textContent!, /No matching conversations/);
+  await input('Search AI history', 'PRIVATE ANSWER'); assert.match(host.textContent!, /exception behavior/);
+  await input('Search AI history', 'Billing editor'); assert.match(host.textContent!, /exception behavior/);
+  await input('Search AI history', 'APP.PKG'); assert.match(host.textContent!, /exception behavior/);
   await click('Reuse prompt');
   assert.equal(chatCalls, 1); assert.equal(host.querySelector('[role="dialog"]'), null);
   assert.equal((host.querySelector('[aria-label="AI question"]') as unknown as HTMLTextAreaElement).value, question);
@@ -262,11 +271,11 @@ test('prompt history survives assistant remounts, searches, reuses without sendi
   assert.equal((host.querySelector('[aria-label="AI object name"]') as unknown as HTMLInputElement).value, 'APP.PKG');
   await click('History (1)'); await renderAccount('bob@example.com');
   assert.equal(host.querySelector('[role="dialog"]'), null);
-  await click('History'); assert.doesNotMatch(host.querySelector('[aria-label="Saved AI prompts"]')!.textContent!, /billing/);
+  await click('History'); assert.doesNotMatch(host.querySelector('[aria-label="Saved AI conversations"]')!.textContent!, /billing|PRIVATE ANSWER/);
   await renderAccount('alice@example.com'); await click('History (1)');
-  assert.match(host.querySelector('[aria-label^="Delete saved prompt:"]')!.getAttribute('aria-label')!, /Document billing package[\s\S]*APP.PKG/);
+  assert.match(host.querySelector('[aria-label^="Delete saved conversation:"]')!.getAttribute('aria-label')!, /Document billing package[\s\S]*APP.PKG/);
   await click('Delete');
-  assert.match(host.textContent!, /No saved prompts yet/);
+  assert.match(host.textContent!, /No saved history yet/);
 });
 
 test('prompt history records sent failures, skips invalid requests and confirms clearing', async t => {
@@ -279,10 +288,76 @@ test('prompt history records sent failures, skips invalid requests and confirms 
   const session = { role: 'Developer' as const, name: 'A', email: 'a@example.com', accountsConfigured: true };
   const render = (status: string) => act(async () => root.render(<StudioSnapshot value={{ ...studio('db-a', 'Developer', status), session }}><AiAssistant initialQuestion="Explain indexes" /></StudioSnapshot>));
   await render('idle'); await click('Ask'); await click('History');
-  assert.match(host.textContent!, /No saved prompts yet/); assert.equal(chatCalls, 0);
+  assert.match(host.textContent!, /No saved history yet/); assert.equal(chatCalls, 0);
   await click('Close dialog'); await render('connected'); await click('Ask');
   assert.equal(chatCalls, 1); await click('History (1)');
   await click('Clear history'); await click('Keep history'); assert.match(host.textContent!, /Explain indexes/);
-  await click('Clear history'); await click('Delete all prompts');
-  assert.match(host.textContent!, /No saved prompts yet/);
+  await click('Clear history'); await click('Delete all history');
+  assert.match(host.textContent!, /No saved history yet/);
+});
+
+test('reopened conversations restore replies after remount and send prior context only on Ask', async t => {
+  const requests: Record<string, unknown>[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.endsWith('capabilities')) return Response.json(caps);
+    requests.push(JSON.parse(String(init?.body)));
+    return new Response(event('delta', { text: requests.length === 1 ? 'Package handles payments and exceptions.' : 'More details about exceptions.' }) + event('evidence', { name: 'object_source', content: 'RAW DATABASE EVIDENCE' }) + event('done', { outcome: 'complete' }));
+  });
+  const { host, root, studio, click, input } = setup(t);
+  const session = { role: 'Developer' as const, email: 'continue@example.com', name: 'A', accountsConfigured: true };
+  const render = (connection: string, question = '') => act(async () => root.render(<StudioSnapshot value={{ ...studio(connection), session }}><AiAssistant source="ATTACHED SOURCE" objectName="APP.PAYMENTS" initialAction="document" initialQuestion={question} viewContext={{ feature: 'object', title: 'Payments', capturedAt: '2026-11-30T18:00:00Z', snapshot: 'RAW SNAPSHOT' }} /></StudioSnapshot>));
+  await render('db-a', 'Document payments'); await click('Ask'); await click('New');
+  await act(async () => root.render(null)); await render('db-b');
+  await click('History (1)');
+  assert.match(host.querySelector('[aria-label="Saved conversation transcript"]')!.textContent!, /Package handles payments/);
+  await click('Reopen conversation');
+  assert.equal(requests.length, 1); assert.equal(host.querySelector('[role="dialog"]'), null);
+  assert.match(host.querySelector('[aria-label="AI conversation"]')!.textContent!, /Document payments[\s\S]*Package handles payments/);
+  assert.match(host.textContent!, /Reopened saved conversation · Follow-ups use Database db-b/);
+  assert.equal((host.querySelector('[aria-label="AI question"]') as unknown as HTMLTextAreaElement).value, '');
+  assert.equal((host.querySelector('[aria-label="AI task"]') as unknown as HTMLSelectElement).value, 'document');
+  const attachments = [...host.querySelectorAll('input[type="checkbox"]')].filter(box => /Attach source|Attach this snapshot/.test(box.parentElement?.textContent ?? ''));
+  assert.equal(attachments.length, 2); assert.ok(attachments.every(box => !(box as unknown as HTMLInputElement).checked));
+  await input('AI question', 'What exceptions can it raise?'); await click('Ask');
+  assert.equal(requests.length, 2); assert.equal(requests[1].connectionId, 'db-b'); assert.equal(requests[1].source, ''); assert.equal(requests[1].viewContext, undefined);
+  assert.deepEqual(requests[1].history, [{ role: 'user', content: '[Document an object] Document payments\nObject: APP.PAYMENTS' }, { role: 'assistant', content: 'Package handles payments and exceptions.' }]);
+  await click('History (1)'); assert.match(host.querySelector('[aria-label="Saved AI conversations"]')!.textContent!, /2 exchanges/);
+  assert.equal(aiConversations(loadAiPrompts(aiPromptHistoryKey(session)!).entries)[0].turns.length, 4);
+  assert.doesNotMatch([...Array(localStorage.length)].map((_, i) => localStorage.getItem(localStorage.key(i)!)).join(''), /ATTACHED SOURCE|RAW SNAPSHOT|RAW DATABASE EVIDENCE/);
+  await click('Close dialog'); await click('New');
+  await input('AI question', 'A different topic'); await click('Ask');
+  assert.deepEqual(requests[2].history, []); await click('History (2)');
+});
+
+test('interrupted replies survive closing a panel and deleting an active exchange prevents resurrection', async t => {
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.endsWith('capabilities')) return Response.json(caps);
+    return new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode(event('delta', { text: 'A partial saved response' })));
+      init!.signal!.addEventListener('abort', () => controller.error(new Error('aborted')), { once: true });
+    } }));
+  });
+  const { host, root, studio, click, input } = setup(t);
+  const session = { role: 'Developer' as const, email: 'partial@example.com', name: 'A', accountsConfigured: true };
+  const render = () => act(async () => root.render(<StudioSnapshot value={{ ...studio(), session }}><AiAssistant initialQuestion="Explain locks" /></StudioSnapshot>));
+  const ask = () => act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Ask')!.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  await render(); await ask();
+  await act(async () => root.render(null)); await render(); await click('History (1)'); await click('Reopen conversation');
+  assert.match(host.querySelector('[aria-label="AI conversation"]')!.textContent!, /cancelled[\s\S]*A partial saved response/);
+  await click('New'); await input('AI question', 'Explain blocking'); await ask(); await click('History (2)');
+  assert.ok([...host.querySelectorAll('button')].filter(button => button.textContent === 'Reopen conversation').every(button => button.disabled));
+  await click('Clear history'); await click('Delete all history'); await click('Close dialog'); await click('Stop');
+  assert.deepEqual(loadAiPrompts(aiPromptHistoryKey(session)!).entries, []);
+});
+
+test('old prompt-only history stays available without claiming to restore an unavailable answer', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json(caps));
+  const { host, root, studio, click } = setup(t);
+  const session = { role: 'Developer' as const, email: 'legacy@example.com', name: 'A', accountsConfigured: true };
+  rememberAiPrompt(aiPromptHistoryKey(session)!, { question: 'Old saved question', action: 'tune', objectName: 'APP.OLD', viewTitle: 'Sessions' });
+  await act(async () => root.render(<StudioSnapshot value={{ ...studio(), session }}><AiAssistant /></StudioSnapshot>));
+  await click('History (1)'); assert.match(host.textContent!, /Prompt only/);
+  assert.ok(![...host.querySelectorAll('button')].some(button => button.textContent === 'Reopen conversation'));
+  await click('Reuse prompt');
+  assert.equal((host.querySelector('[aria-label="AI question"]') as unknown as HTMLTextAreaElement).value, 'Old saved question');
 });
