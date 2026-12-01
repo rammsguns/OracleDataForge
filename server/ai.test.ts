@@ -280,6 +280,8 @@ test('minimum context budget admits every connected role and action with SQL gui
     calls++;
     const messages = body.messages as Message[];
     assert.match(messages[0].content!, /NULL ON NULL RETURNING CLOB/);
+    assert.match(messages[0].content!, /ANY_VALUE needs exact-version\/single-value evidence/);
+    assert.match(messages[0].content!, /Never assert per-row\/once\/fewer function calls without runtime evidence/);
     return stream(packet({ content: 'Help is available.' }, 'stop'));
   }), async () => [], undefined, readAiConfig({ DATAFORGE_AI_CONTEXT_CHARS: '16000' }));
   for (const role of ['Viewer', 'Developer', 'Administrator']) for (const action of AI_ACTIONS) {
@@ -327,8 +329,18 @@ test('SQL review receives full CLOB metadata and disabled keys without treating 
     assert.match(messages[0].content!, /JSON arrays change a delimited\/scalar output contract/);
     assert.match(messages[0].content!, /NULL ON NULL/);
     assert.match(messages[0].content!, /do not compile, execute or validate the proposed SQL/);
+    assert.match(messages[0].content!, /ANY_VALUE requires verified exact-version support AND evidence/);
+    assert.match(messages[0].content!, /aggregate children by the parent key in an inline view/);
+    assert.match(messages[0].content!, /Never claim once-per-report\/row execution or unchanged evaluation semantics without measured runtime evidence/);
+    assert.match(messages[0].content!, /This applies to the original query too/);
+    assert.match(messages[0].content!, /Preserve the input aliases in both inline and outer SELECT/);
     if (round++ === 0) return stream(packet({ tool_calls: [{ index: 0, id: 'describe', function: { name: 'describe_object', arguments: '{"name":"FILTERS"}' } }] }, 'tool_calls'));
-    const evidence = JSON.parse(messages.at(-1)!.content!);
+    assert.equal(messages.at(-1)!.role, 'system');
+    assert.match(messages.at(-1)!.content!, /Do not assert per-row, once-per-report, fewer invocations or unchanged function results without that evidence, even with a disclaimer/);
+    assert.match(messages.at(-1)!.content!, /Other source-grounded explanations of functions remain appropriate/);
+    assert.match(messages.at(-1)!.content!, /Preserve the input's actual aliases/);
+    assert.match(messages.at(-1)!.content!, /You may explain intentional existing operations/);
+    const evidence = JSON.parse(messages.at(-2)!.content!);
     assert.deepEqual(evidence.columns.rows, [column]);
     assert.deepEqual(evidence.constraints.rows, [constraint]);
     return stream(packet({ content: 'Proposal only; the constraint is disabled. No SQL was executed.' }, 'stop'));
@@ -347,7 +359,8 @@ test('native route completes evidence/tool round trips on the selected connectio
     const messages = body.messages as Message[];
     assert.match(messages[0].content!, /Database A/);
     if (rounds++ === 0) return stream(packet({ tool_calls: [{ index: 0, id: 'call-1', function: { name: 'compilation_errors', arguments: '{"name":"BILLING"}' } }] }, 'tool_calls'));
-    assert.equal(messages.at(-1)?.role, 'tool'); assert.match(messages.at(-1)!.content!, /PLS-00103/);
+    const evidence = [...messages].reverse().find(message => message.role === 'tool');
+    assert.ok(evidence); assert.match(evidence.content!, /PLS-00103/);
     return stream(packet({ content: 'The package has PLS-00103 at line 4 (ALL_ERRORS).' }, 'stop'));
   });
   const fixture = await server(t, client, async (sql, binds) => { queries.push(sql); assert.equal(binds.owner, 'APP'); return [{ LINE: 4, TEXT: 'PLS-00103' }]; });
@@ -419,13 +432,14 @@ test('IDE function calls emit reviewable navigation without database reads or ex
   let rounds = 0, reads = 0;
   const fixture = await server(t, mockClient(body => {
     if (++rounds === 1) return stream(packet({ tool_calls: [{ index: 0, id: 'nav', function: { name: 'open_ide_tool', arguments: '{"feature":"dbamanager","page":"memory"}' } }] }, 'tool_calls'));
-    const result = JSON.parse((body.messages as Message[]).at(-1)!.content!);
+    const result = JSON.parse([...(body.messages as Message[])].reverse().find(message => message.role === 'tool')!.content!);
     assert.equal(result.pendingUserClick, true); assert.equal(result.navigationProposal.payload, 'memory');
     return stream(packet({ content: 'Open Memory to review its settings.' }, 'stop'));
   }), async () => { reads++; return []; });
   const response = await fixture.post({ question: 'Show memory', connectionId: 'db-a' });
   const text = await response.text();
   assert.match(text, /event: ide-action/); assert.match(text, /"payload":"memory"/); assert.doesNotMatch(text, /event: evidence/);
+  assert.match(text, /event: done\ndata: \{"outcome":"complete"/); assert.doesNotMatch(text, /event: error/);
   assert.equal(reads, 0); assert.equal(rounds, 2);
 });
 
@@ -435,11 +449,13 @@ test('a model cannot call full-access DBA helpers for a Viewer even when it inve
     const names = (body.tools as { function: { name: string } }[]).map(tool => tool.function.name);
     assert.ok(!names.includes('dba_catalog')); assert.ok(!names.includes('session_details')); assert.ok(!names.includes('performance_snapshot'));
     if (++rounds === 1) return stream(packet({ tool_calls: [{ index: 0, id: 'denied', function: { name: 'dba_catalog', arguments: '{"section":"users"}' } }] }, 'tool_calls'));
-    assert.match((body.messages as Message[]).at(-1)!.content!, /unavailable for your role/);
+    assert.match([...(body.messages as Message[])].reverse().find(message => message.role === 'tool')!.content!, /unavailable for your role/);
     return stream(packet({ content: 'This evidence is unavailable.' }, 'stop'));
   }), async () => { reads++; return []; });
   const response = await fixture.post({ question: 'List users', connectionId: 'db-a' }, 'Viewer');
-  assert.equal(response.status, 200); await response.text(); assert.equal(reads, 0); assert.equal(rounds, 2);
+  assert.equal(response.status, 200); const text = await response.text();
+  assert.match(text, /event: done\ndata: \{"outcome":"complete"/); assert.doesNotMatch(text, /event: error/);
+  assert.equal(reads, 0); assert.equal(rounds, 2);
 });
 
 test('cancellation before queue acquisition leaves inference timings unreported', async t => {

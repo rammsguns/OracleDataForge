@@ -288,6 +288,14 @@ value/label pairs. JSON aggregation with CLOB output must identify its result-fo
 change before the SQL; callers expecting scalar or delimited text need an explicit
 adaptation. Truncating values to fit an aggregate is not a lossless fix.
 
+Parent/child rewrites should aggregate children before joining parent rows and
+projecting scalar functions. ANY_VALUE requires exact-version support and evidence
+that the group has a single intended value; MIN/MAX must not hide ambiguous parents.
+Other joins still need uniqueness checks. Neither aggregation nor inline views
+guarantee how often Oracle evaluates a function; such claims require runtime evidence.
+After tool reads, a final review reminder repeats these constraints, including that
+a disclaimer does not justify an unsupported invocation count or unchanged-result claim.
+
 These are model instructions, not a SQL correctness guarantee. Metadata inspection
 does not execute or compile proposals. Review the actual SQL and use representative
 long-value, null, escaping and cardinality tests before applying database changes.
