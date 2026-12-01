@@ -23,7 +23,7 @@ export function aiHistory(turns: AiTurn[]): { role: 'user' | 'assistant'; conten
   const complete: { role: 'user' | 'assistant'; content: string }[] = [];
   for (let i = 0; i < turns.length - 1; i++) {
     if (turns[i].role === 'user' && turns[i + 1].role === 'assistant' && ['complete', 'incomplete'].includes(turns[i + 1].state ?? '')) {
-      complete.push({ role: 'user', content: turns[i].content.slice(0, 12000) }, { role: 'assistant', content: (turns[i + 1].state === 'incomplete' ? '[INCOMPLETE: previous output limit reached; continue from this partial answer when requested]\n' : '') + (turns[i + 1].content.length > 16000 ? '[Earlier answer excerpt; full answer omitted for context budget]\n' + turns[i + 1].content.slice(-16000) : turns[i + 1].content) });
+      complete.push({ role: 'user', content: turns[i].content.slice(0, 12000) }, { role: 'assistant', content: (turns[i + 1].state === 'incomplete' ? '[INCOMPLETE: previous answer is partial; continue from this partial answer when requested]\n' : '') + (turns[i + 1].content.length > 16000 ? '[Earlier answer excerpt; full answer omitted for context budget]\n' + turns[i + 1].content.slice(-16000) : turns[i + 1].content) });
       i++;
     }
   }

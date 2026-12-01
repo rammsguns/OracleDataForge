@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { aiHistory, conversationMarkdown, type AiTurn } from './ai';
-import { aiPromptHistoryKey, clearAiPrompts, loadAiPrompts, rememberAiPrompt, removeAiPrompt } from './aiPromptHistory';
+import { AI_HISTORY_CHAR_LIMIT, aiConversations, aiPromptHistoryKey, clearAiPrompts, loadAiPrompts, rememberAiPrompt, removeAiConversation, removeAiPrompt, saveAiResponse, startAiExchange } from './aiPromptHistory';
 
 function promptStorage(t: import('node:test').TestContext) {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -31,8 +31,13 @@ test('prompt archive persists exact questions, bounds storage and excludes attac
   assert.equal(loadAiPrompts(key).entries.length, 100);
   assert.equal(data.size, 100);
   assert.equal(loadAiPrompts(key).entries[0].question, 'Question 104');
-  for (let i = 0; i < 30; i++) rememberAiPrompt(key, { ...input, question: 'x'.repeat(12000) });
-  assert.ok(loadAiPrompts(key).entries.length <= 20);
+  for (let i = 0; i < 12; i++) {
+    const { entry } = startAiExchange(key, { ...input, question: 'x'.repeat(12000) });
+    saveAiResponse(key, entry!.id, { content: 'y'.repeat(180000), state: 'complete' });
+  }
+  const rows = loadAiPrompts(key).entries;
+  assert.ok(rows.reduce((chars, row) => chars + row.question.length + row.objectName.length + row.viewTitle.length + (row.response?.content.length ?? 0), 0) <= AI_HISTORY_CHAR_LIMIT);
+  assert.ok(rows.length < 12);
 });
 
 test('prompt archive rejects corrupt, duplicate and unsupported stored records', t => {
@@ -95,6 +100,74 @@ test('AI followups retain complete pairs and omit partial/cancelled/error answer
     { id: '3', role: 'user', content: 'Broken request' }, { id: '4', role: 'assistant', content: 'Partial', state: 'cancelled' },
   ];
   assert.deepEqual(aiHistory(turns), [{ role: 'user', content: 'Explain P' }, { role: 'assistant', content: 'Complete' }]);
+});
+
+test('conversation history groups exchanges, restores answers and strips executable actions and raw evidence', t => {
+  const { data } = promptStorage(t), key = 'conversation-records';
+  const input = { question: 'Explain package', action: 'document' as const, objectName: 'APP.PKG', viewTitle: 'Editor' };
+  const first = startAiExchange(key, input).entry!;
+  saveAiResponse(key, first.id, { content: '# Package\n\n```sql\nSELECT 1 FROM dual;\n```', state: 'complete', evidence: [{ content: 'PRIVATE EVIDENCE' }], ideActions: [{ kind: 'worksheet' }] } as never);
+  const next = startAiExchange(key, { ...input, question: 'Explain exceptions' }, first.conversationId).entry!;
+  saveAiResponse(key, next.id, { content: 'Partial exception explanation', state: 'incomplete' });
+  const grouped = aiConversations(loadAiPrompts(key).entries);
+  assert.equal(grouped.length, 1); assert.equal(grouped[0].entries.length, 2);
+  assert.equal(grouped[0].turns.length, 4); assert.match(grouped[0].turns[1].content, /SELECT 1 FROM dual/);
+  assert.equal(grouped[0].turns[3].state, 'incomplete');
+  assert.equal(aiHistory(grouped[0].turns).length, 4);
+  assert.doesNotMatch([...data.values()].join(''), /PRIVATE EVIDENCE|ideActions/);
+  assert.deepEqual(Object.keys(grouped[0].turns[1]).sort(), ['content', 'id', 'role', 'state']);
+  removeAiConversation(key, grouped[0].id);
+  assert.deepEqual(loadAiPrompts(key).entries, []);
+  saveAiResponse(key, next.id, { content: 'Late response', state: 'complete' });
+  assert.equal(data.size, 0);
+});
+
+test('legacy prompts remain usable and interrupted or oversized replies reopen as partial text', t => {
+  const { data } = promptStorage(t), key = 'history-upgrade';
+  const input = { question: 'Old question', action: 'chat' as const, objectName: '', viewTitle: '' };
+  data.set(key, JSON.stringify([{ ...input, id: 'old', createdAt: '2026-11-30T18:00:00Z' }]));
+  const active = startAiExchange(key, { ...input, question: 'Current question' }).entry!;
+  saveAiResponse(key, active.id, { content: 'Streaming partial', state: 'streaming' });
+  const groups = aiConversations(loadAiPrompts(key).entries);
+  assert.equal(groups.length, 2); assert.equal(groups[0].turns[1].state, 'cancelled');
+  assert.deepEqual(aiHistory(groups[0].turns), []); assert.equal(groups[1].turns.length, 0);
+  saveAiResponse(key, active.id, { content: 'x'.repeat(210000), state: 'complete' });
+  const answer = aiConversations(loadAiPrompts(key).entries)[0].turns[1];
+  assert.equal(answer.state, 'incomplete'); assert.match(answer.content, /Saved answer shortened/);
+  assert.ok(answer.content.length <= 200000);
+});
+
+test('separate continuations survive response writes and quota recovery without reviving deleted replies', t => {
+  const { storage } = promptStorage(t), key = 'parallel-conversation';
+  const input = { question: 'Question', action: 'chat' as const, objectName: '', viewTitle: '' };
+  const first = startAiExchange(key, input).entry!;
+  const a = startAiExchange(key, { ...input, question: 'Follow up A' }, first.conversationId).entry!;
+  const b = startAiExchange(key, { ...input, question: 'Follow up B' }, first.conversationId).entry!;
+  const write = t.mock.method(storage, 'setItem', () => { throw new Error('quota'); });
+  assert.equal(saveAiResponse(key, a.id, { content: 'Answer A', state: 'complete' }).persisted, false);
+  assert.equal(loadAiPrompts(key).entries.find(row => row.id === a.id)?.response?.content, 'Answer A');
+  write.mock.restore();
+  assert.equal(saveAiResponse(key, b.id, { content: 'Answer B', state: 'complete' }).persisted, true);
+  const group = aiConversations(loadAiPrompts(key).entries)[0];
+  assert.equal(group.entries.length, 3); assert.match(group.turns.map(turn => turn.content).join('\n'), /Answer A[\s\S]*Answer B/);
+  clearAiPrompts(key); saveAiResponse(key, b.id, { content: 'Late', state: 'complete' });
+  assert.deepEqual(loadAiPrompts(key).entries, []);
+});
+
+test('a cross-tab deletion between reading and writing a reply cannot resurrect its conversation', t => {
+  const { storage, data } = promptStorage(t), key = 'delete-during-response';
+  const entry = startAiExchange(key, { question: 'Explain locks', action: 'chat', objectName: '', viewTitle: '' }).entry!;
+  const setItem = storage.setItem;
+  t.mock.method(storage, 'setItem', (storageKey: string, value: string) => {
+    if (storageKey.includes(':reply:')) {
+      // Another tab deletes the immutable question just before this reply reaches storage.
+      for (const name of data.keys()) if (name.startsWith(`${key}:entry:`)) data.delete(name);
+    }
+    setItem(storageKey, value);
+  });
+  saveAiResponse(key, entry.id, { content: 'Late reply', state: 'complete' });
+  assert.deepEqual(loadAiPrompts(key).entries, []);
+  assert.equal(data.size, 0);
 });
 
 test('conversation export preserves code and explicitly labels incomplete answers', () => {

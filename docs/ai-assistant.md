@@ -206,29 +206,52 @@ ask narrower questions or document a package in sections if coverage is incomple
 Token limits, early stream termination, errors and cancellation are labeled on answers.
 Failed and cancelled turns are excluded from subsequent history. Token-limited answers are retained with an explicit incomplete label so you can ask to continue.
 
-### Prompt history
+### Conversation history
 
 Every AI panel has **History**, shared across AI tools for the signed-in workspace
-account in the current browser. Submitted prompts are saved newest first with their
-date, task, object name and originating view title. Search by prompt, task, object or
-view; use **Reuse prompt** to load the question, task and object into the composer for
-review. Reuse keeps the current connection and attachments and never sends a request
-until you click **Ask**. Failed or cancelled requests remain in prompt history too;
-drafts and requests blocked by frontend validation are not saved.
+account in the current browser. Submitted questions and AI replies are grouped into
+conversations, newest first, with date, task, object name and originating view title.
+Search questions, answers, tasks, objects or views; expand **View saved conversation**
+to read a transcript. **Reopen conversation** restores its messages and latest task
+and object, ready for a follow-up. Reopening never sends a request. Click **Ask** to
+continue; new questions and replies stay in that conversation's history entry.
 
-History retains up to 100 prompts within a 240,000-character text budget. It survives
-reloads and closing AI tabs. Attached source, view snapshots, database evidence, AI
-answers and connection credentials are excluded. Text you type into a prompt is saved
-as entered, so do not include secrets. Use **Delete** for one prompt or **Clear history**
-to remove this account's saved prompts from this browser. Starting a **New** conversation
-does not clear prompt history. Browser storage is local and unencrypted; account
+Follow-ups use the **current connection**. Reopening switches source and snapshot
+attachments off so an unrelated tool's context is not attached automatically; select
+fresh attachments if needed. A reminder identifies the current target and warns that
+earlier answers and database evidence may be stale. Saved transcripts do not restore
+raw source, snapshots, evidence, tool actions or statistics. The model receives the
+usual bounded recent complete or output-limited exchanges, not the whole archive;
+failed and cancelled answers remain readable but are excluded from model context.
+**Reuse prompt** starts a fresh conversation with the latest question, task and object
+in the composer, keeping the current connection and attachment selections. Older
+prompt-only records remain reusable; answers from before this feature cannot be recovered.
+
+History retains up to 100 question/reply exchanges within a 1,600,000-character text
+budget across conversations. Older exchanges expire first, so an older conversation
+may contain only its recent messages. Individual replies longer than 200,000 characters
+are explicitly shortened and labeled incomplete in saved history; live answers and
+exports from the live conversation retain their full text. Streaming text is saved
+at most every half second and flushed on completion, Stop, panel close, target change
+and page exit. Interrupted replies reopen as cancelled; inference is never restarted
+automatically. Browser crashes may lose the most recent unsaved stream fragment.
+Drafts and requests blocked by frontend validation are not saved.
+
+History survives reloads and closing AI tabs. Attached source, raw view snapshots,
+database evidence and application connection credentials are excluded, but **AI reply
+text can quote sensitive database information**. Prompts and answers are saved as text;
+do not include secrets. Use **Delete** for one saved conversation or **Clear history**
+to remove this account's saved history from this browser. Deleted active exchanges
+are not recreated when their responses finish. Starting a **New** conversation
+does not clear history. Browser storage is local and unencrypted; account
 separation in the UI is not a security boundary against someone with browser access.
 Without a named workspace account, history belongs to this browser's local role.
 It does not sync between browsers or devices. If storage is blocked or full, changes
 remain in memory for the current page and the assistant reports that they were not saved.
 
-Conversations and evidence stay in browser memory while their tab is open. Switching
-connections starts a fresh conversation to avoid mixing targets. Exports are explicit
+Raw evidence stays in browser memory while its tab is open. Switching
+connections starts a fresh conversation; older conversations require an explicit reopen.
+Exports are explicit
 local downloads. Source/tool data is transmitted only to the configured local/private LAN Strata service; its own logging
 and retention settings remain the operator's responsibility. Never paste secrets.
 
