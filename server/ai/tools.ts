@@ -131,7 +131,7 @@ export function boundToolResult(value: unknown, maxChars = 22000): string {
   if (text.length <= maxChars) return text;
   // Preserve whole source lines and a usable continuation when clipping a page.
   const source = value as { evidence?: string; rows?: Record<string, unknown>[]; nextStartLine?: number | null } | null;
-  if (source?.evidence === 'ALL_SOURCE' && Array.isArray(source.rows)) {
+  if (source?.evidence?.startsWith('ALL_SOURCE') && Array.isArray(source.rows)) {
     for (let count = source.rows.length - 1; count > 0; count--) {
       const page = { ...source, rows: source.rows.slice(0, count), truncated: true, nextStartLine: Number(source.rows[count].LINE) };
       const encoded = JSON.stringify(page);

@@ -243,6 +243,19 @@ test('clipped source pages retain whole lines and resume without skipping eviden
   assert.deepEqual(result.rows, rows.slice(0, result.rows.length));
 });
 
+test('oversized source search results retain whole matches and resume at the first omitted match', async () => {
+  const rows = Array.from({ length: 41 }, (_, index) => ({ LINE: 500 + index * 7, TEXT: 'function target '.repeat(100) }));
+  const evidence = await runAiTool('search_source', { name: 'REPORTS', part: 'PACKAGE BODY', search: 'target' }, 'APP', async () => rows);
+  const encoded = boundToolResult(evidence, 4000);
+  const result = JSON.parse(encoded);
+  assert.ok(encoded.length <= 4000);
+  assert.equal(result.evidence, 'ALL_SOURCE literal search');
+  assert.equal(result.truncated, true);
+  assert.ok(result.rows.length > 0 && result.rows.length < 40);
+  assert.deepEqual(result.rows, rows.slice(0, result.rows.length));
+  assert.equal(result.nextStartLine, rows[result.rows.length].LINE);
+});
+
 test('evidence clipping remains valid JSON within budget even with escaped characters', () => {
   const result = boundToolResult({ rows: ['"\\\n'.repeat(30000)] }, 2000);
   assert.ok(result.length <= 2000); assert.equal(JSON.parse(result).truncated, true);
