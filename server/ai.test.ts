@@ -280,6 +280,8 @@ test('minimum context budget admits every connected role and action with SQL gui
     calls++;
     const messages = body.messages as Message[];
     assert.match(messages[0].content!, /NULL ON NULL RETURNING CLOB/);
+    assert.match(messages[0].content!, /ANY_VALUE needs exact-version\/single-value evidence/);
+    assert.match(messages[0].content!, /Never assert per-row\/once\/fewer function calls without runtime evidence/);
     return stream(packet({ content: 'Help is available.' }, 'stop'));
   }), async () => [], undefined, readAiConfig({ DATAFORGE_AI_CONTEXT_CHARS: '16000' }));
   for (const role of ['Viewer', 'Developer', 'Administrator']) for (const action of AI_ACTIONS) {
@@ -327,8 +329,15 @@ test('SQL review receives full CLOB metadata and disabled keys without treating 
     assert.match(messages[0].content!, /JSON arrays change a delimited\/scalar output contract/);
     assert.match(messages[0].content!, /NULL ON NULL/);
     assert.match(messages[0].content!, /do not compile, execute or validate the proposed SQL/);
+    assert.match(messages[0].content!, /ANY_VALUE requires verified exact-version support AND evidence/);
+    assert.match(messages[0].content!, /aggregate children by the parent key in an inline view/);
+    assert.match(messages[0].content!, /Never claim once-per-report\/row execution or unchanged evaluation semantics without measured runtime evidence/);
+    assert.match(messages[0].content!, /This applies to the original query too/);
+    assert.match(messages[0].content!, /Preserve VALOR\/ETIQUETA aliases in both inline and outer SELECT/);
     if (round++ === 0) return stream(packet({ tool_calls: [{ index: 0, id: 'describe', function: { name: 'describe_object', arguments: '{"name":"FILTERS"}' } }] }, 'tool_calls'));
-    const evidence = JSON.parse(messages.at(-1)!.content!);
+    assert.equal(messages.at(-1)!.role, 'system');
+    assert.match(messages.at(-1)!.content!, /Do not also claim per-row, once-per-report, fewer invocations or unchanged function results, even with a disclaimer/);
+    const evidence = JSON.parse(messages.at(-2)!.content!);
     assert.deepEqual(evidence.columns.rows, [column]);
     assert.deepEqual(evidence.constraints.rows, [constraint]);
     return stream(packet({ content: 'Proposal only; the constraint is disabled. No SQL was executed.' }, 'stop'));
@@ -347,7 +356,8 @@ test('native route completes evidence/tool round trips on the selected connectio
     const messages = body.messages as Message[];
     assert.match(messages[0].content!, /Database A/);
     if (rounds++ === 0) return stream(packet({ tool_calls: [{ index: 0, id: 'call-1', function: { name: 'compilation_errors', arguments: '{"name":"BILLING"}' } }] }, 'tool_calls'));
-    assert.equal(messages.at(-1)?.role, 'tool'); assert.match(messages.at(-1)!.content!, /PLS-00103/);
+    const evidence = [...messages].reverse().find(message => message.role === 'tool');
+    assert.ok(evidence); assert.match(evidence.content!, /PLS-00103/);
     return stream(packet({ content: 'The package has PLS-00103 at line 4 (ALL_ERRORS).' }, 'stop'));
   });
   const fixture = await server(t, client, async (sql, binds) => { queries.push(sql); assert.equal(binds.owner, 'APP'); return [{ LINE: 4, TEXT: 'PLS-00103' }]; });
