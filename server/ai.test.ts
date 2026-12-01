@@ -223,6 +223,26 @@ test('tool source paging uses bound names and reports next line / partial privil
   await assert.rejects(runAiTool('run_sql', { sql: 'DROP USER APP' }, 'APP', async () => { throw new Error('must never execute'); }), /Unknown AI tool/);
 });
 
+test('source search binds literal text and locates routines beyond the first page', async () => {
+  const result = await runAiTool('search_source', { name: 'reports', part: 'PACKAGE BODY', search: "get_reportes_by_filtros'", startLine: 500 }, 'APP', async (sql, binds, limit) => {
+    assert.match(sql, /INSTR\(LOWER\(text\), LOWER\(:search\)\)/);
+    assert.ok(!sql.includes('get_reportes'));
+    assert.deepEqual(binds, { owner: 'APP', name: 'REPORTS', part: 'PACKAGE BODY', search: "get_reportes_by_filtros'", startLine: 500 });
+    assert.equal(limit, 41);
+    return [{ LINE: 534, TEXT: 'function get_reportes_by_filtros' }];
+  }) as { rows: { LINE: number }[] };
+  assert.equal(result.rows[0].LINE, 534);
+});
+
+test('clipped source pages retain whole lines and resume without skipping evidence', () => {
+  const rows = Array.from({ length: 100 }, (_, index) => ({ LINE: 500 + index, TEXT: 'x'.repeat(100) }));
+  const result = JSON.parse(boundToolResult({ evidence: 'ALL_SOURCE', rows, nextStartLine: null }, 2000));
+  assert.equal(result.truncated, true);
+  assert.ok(result.rows.length > 0 && result.rows.length < rows.length);
+  assert.equal(result.nextStartLine, 500 + result.rows.length);
+  assert.deepEqual(result.rows, rows.slice(0, result.rows.length));
+});
+
 test('evidence clipping remains valid JSON within budget even with escaped characters', () => {
   const result = boundToolResult({ rows: ['"\\\n'.repeat(30000)] }, 2000);
   assert.ok(result.length <= 2000); assert.equal(JSON.parse(result).truncated, true);
