@@ -281,6 +281,8 @@ test('minimum context budget admits every connected role and action with SQL gui
     const messages = body.messages as Message[];
     assert.match(messages[0].content!, /NULL ON NULL RETURNING CLOB/);
     assert.match(messages[0].content!, /ANY_VALUE needs exact-version\/single-value evidence/);
+    assert.match(messages[0].content!, /No byte-for-byte\/verbatim\/token-match claims without actual comparison evidence/);
+    assert.match(messages[0].content!, /Source reads are not comparisons/);
     assert.match(messages[0].content!, /Never assert per-row\/once\/fewer function calls without runtime evidence/);
     return stream(packet({ content: 'Help is available.' }, 'stop'));
   }), async () => [], undefined, readAiConfig({ DATAFORGE_AI_CONTEXT_CHARS: '16000' }));
@@ -326,6 +328,8 @@ test('SQL review receives full CLOB metadata and disabled keys without treating 
   const fixture = await server(t, mockClient(body => {
     const messages = body.messages as Message[];
     assert.match(messages[0].content!, /Never silently introduce SUBSTR/);
+    assert.match(messages[0].content!, /reading source is not an exact comparison/);
+    assert.match(messages[0].content!, /A token comparison ignores formatting\/comments and does not prove byte equality or runtime equivalence/);
     assert.match(messages[0].content!, /JSON arrays change a delimited\/scalar output contract/);
     assert.match(messages[0].content!, /NULL ON NULL/);
     assert.match(messages[0].content!, /do not compile, execute or validate the proposed SQL/);
@@ -336,6 +340,9 @@ test('SQL review receives full CLOB metadata and disabled keys without treating 
     assert.match(messages[0].content!, /Preserve the input aliases in both inline and outer SELECT/);
     if (round++ === 0) return stream(packet({ tool_calls: [{ index: 0, id: 'describe', function: { name: 'describe_object', arguments: '{"name":"FILTERS"}' } }] }, 'tool_calls'));
     assert.equal(messages.at(-1)!.role, 'system');
+    assert.match(messages.at(-1)!.content!, /Never claim "byte-for-byte unchanged", "verbatim", "identical text" or a verified token match without actual comparison evidence/);
+    assert.match(messages.at(-1)!.content!, /exact text equality was not verified/);
+    assert.match(messages.at(-1)!.content!, /including SQL comments/);
     assert.match(messages.at(-1)!.content!, /Do not assert per-row, once-per-report, fewer invocations or unchanged function results without that evidence, even with a disclaimer/);
     assert.match(messages.at(-1)!.content!, /Other source-grounded explanations of functions remain appropriate/);
     assert.match(messages.at(-1)!.content!, /Preserve the input's actual aliases/);

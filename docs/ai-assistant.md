@@ -296,6 +296,14 @@ guarantee how often Oracle evaluates a function; such claims require runtime evi
 After tool reads, a final review reminder repeats these constraints, including that
 a disclaimer does not justify an unsupported invocation count or unchanged-result claim.
 
+Reading source does not verify exact text equality. The assistant must have comparison
+evidence for the exact original and proposed sections before claiming byte-for-byte,
+verbatim or token equality, including in SQL comments. Without that comparison it
+should describe preservation as the proposal's intent and state that exact text equality
+was not verified. Token comparisons ignore formatting/comments; they establish neither
+byte equality nor runtime equivalence. Both prompt sizes and the post-tool reminder
+include this distinction.
+
 These are model instructions, not a SQL correctness guarantee. Metadata inspection
 does not execute or compile proposals. Review the actual SQL and use representative
 long-value, null, escaping and cardinality tests before applying database changes.

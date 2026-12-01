@@ -187,6 +187,11 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.6 — 2026-12-01</div>
+              <ul className="list-disc pl-4 space-y-1 mb-3">
+                <li>Require comparison evidence for AI claims that proposed SQL is byte-for-byte unchanged or a verified token match.</li>
+                <li>Distinguish inspected logic, exact text equality, and runtime equivalence in SQL reviews.</li>
+              </ul>
               <div className="font-mono text-accenthi">1.4.5 — 2026-12-01</div>
               <ul className="list-disc pl-4 space-y-1 mb-3">
                 <li>Require evidence for ANY_VALUE support and scalar-function evaluation claims in AI SQL proposals.</li>
