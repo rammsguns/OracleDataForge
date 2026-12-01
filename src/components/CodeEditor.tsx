@@ -1,5 +1,6 @@
 import HorizontalScrollbar from "./HorizontalScrollbar";
 import { useCodeCompletion } from "./useCodeCompletion";
+import { useEditorUndo } from "./useEditorUndo";
 import { useEditorTools } from "./EditorTools";
 import {
   forwardRef,
@@ -53,12 +54,14 @@ const CodeEditor = forwardRef<
     /** Ctrl+Enter / Ctrl+S */
     onCompile?: () => void;
     ariaLabel?: string;
+    historyKey?: string;
   }
->(function CodeEditor({ value, onChange, readOnly, errorLine, onCompile, ariaLabel }, ref) {
+>(function CodeEditor({ value, onChange, readOnly, errorLine, onCompile, ariaLabel, historyKey }, ref) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const editor = useEditorTools(value, taRef, errorLine);
   const LINE_H = editor.lineHeight;
-  const completion = useCodeCompletion(taRef, value, onChange, readOnly);
+  const undoHistory = useEditorUndo({ value, onChange, taRef, readOnly, historyKey });
+  const completion = useCodeCompletion(taRef, value, undoHistory.recordChange, readOnly);
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
@@ -266,9 +269,13 @@ const CodeEditor = forwardRef<
     // replace only when the selection *is* a hit; otherwise this click just moves to one
     const hit = matches.find((m) => m.start === s && m.end === e);
     if (!hit) return doFind(1);
-    onChange(value.slice(0, hit.start) + fr.r + value.slice(hit.end));
+    const caret = hit.start + fr.r.length;
+    undoHistory.recordChange(value.slice(0, hit.start) + fr.r + value.slice(hit.end), {
+      discrete: true,
+      selectionStart: caret,
+      selectionEnd: caret,
+    });
     requestAnimationFrame(() => {
-      const caret = hit.start + fr.r.length;
       ta.setSelectionRange(caret, caret);
       doFind(1);
     });
@@ -279,11 +286,15 @@ const CodeEditor = forwardRef<
     if (!re || readOnly) return;
     re.lastIndex = 0;
     // in regex mode $1 &c. in the replacement are the user's to use, exactly as SQL Developer
-    onChange(value.replace(re, fr.r));
+    undoHistory.recordChange(value.replace(re, fr.r), { discrete: true });
   };
 
   const insertAt = (text: string, s: number, e: number, caret: number) => {
-    onChange(value.slice(0, s) + text + value.slice(e));
+    undoHistory.recordChange(value.slice(0, s) + text + value.slice(e), {
+      discrete: true,
+      selectionStart: caret,
+      selectionEnd: caret,
+    });
     requestAnimationFrame(() => {
       const ta = taRef.current;
       if (ta) ta.selectionStart = ta.selectionEnd = caret;
@@ -291,6 +302,10 @@ const CodeEditor = forwardRef<
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (undoHistory.onKeyDown(e)) {
+      completion.close();
+      return;
+    }
     if (completion.onKeyDown(e)) return;
     if ((e.ctrlKey || e.metaKey) && (e.key === "f" || e.key === "h")) {
       e.preventDefault();
@@ -483,7 +498,7 @@ const CodeEditor = forwardRef<
           readOnly={readOnly}
           {...completion.inputProps}
           onKeyDown={onKeyDown}
-          onSelect={syncActiveFromCaret}
+          onSelect={() => { undoHistory.syncSelection(); syncActiveFromCaret(); }}
           onScroll={() => { syncScroll(); completion.close(); }}
           wrap="off"
           spellCheck={false}

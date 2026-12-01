@@ -1,5 +1,6 @@
 /** In-progress PL/SQL edits per object, kept while the editor tab is unmounted
  *  (inactive workspace tabs unmount). Keyed by `${connId}.${objectName}`. */
+import { clearUndoHistoryForObject } from "../components/useEditorUndo";
 
 export interface EditBuffers {
   spec: string;
@@ -26,4 +27,5 @@ export function discardEditsFor(object: string): void {
   for (const key of [...buffers.keys()]) {
     if (key.endsWith(`.${object}`)) buffers.delete(key);
   }
+  clearUndoHistoryForObject(object);
 }

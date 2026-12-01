@@ -4,6 +4,7 @@ import { CheckCircle2, CircleAlert, Copy, Download, FileCode2, Hammer, Info, Lig
 import { useStudio } from "../state/store";
 import { api, type ObjectSource, type PackagePeer } from "../utils/api";
 import CodeEditor, { type CodeEditorHandle } from "./CodeEditor";
+import { clearUndoHistory } from "./useEditorUndo";
 import { editKey, getEdits, setEdits } from "../utils/editBuffers";
 import { hintForError } from "../utils/plsqlHints";
 import { Btn, Badge, Spinner, ToolbarSep, Modal } from "./ui";
@@ -240,6 +241,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
       setBaseline({ spec: nextSpec, body: nextBody });
       setSaveConflict(null);
       setPartState(nextPart);
+      clearUndoHistory(memKey);
       setEdits(memKey, { spec: nextSpec, body: nextBody, part: nextPart, original: { spec: nextSpec, body: nextBody }, baseline: { spec: nextSpec, body: nextBody } });
       setPanel(null);
       setActiveErr(null);
@@ -551,6 +553,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
             errorLine={activeErr && activeErr.part === (showingBody ? "body" : "spec") ? activeErr.line : null}
             onCompile={editable ? () => compile([showingBody ? "body" : "spec"]) : undefined}
             ariaLabel={`${effType ?? "Object"} ${object} source`}
+            historyKey={hasParts ? `${memKey}:${showingBody ? "body" : "spec"}` : memKey}
           />
         </div>
       )}

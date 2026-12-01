@@ -187,6 +187,11 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.7 — 2026-12-01</div>
+              <ul className="list-disc pl-4 space-y-1 mb-3">
+                <li>Fix Ctrl+Z undo and Ctrl+Y / Ctrl+Shift+Z redo across object editors (packages spec/body, functions, procedures, triggers, types, and views) and the SQL worksheet.</li>
+                <li>Preserve undo/redo history across Enter auto-indent, Tab indentation, Find &amp; Replace, autocomplete accepts, and package spec/body tab switches.</li>
+              </ul>
               <div className="font-mono text-accenthi">1.4.6 — 2026-12-01</div>
               <ul className="list-disc pl-4 space-y-1 mb-3">
                 <li>Require comparison evidence for AI claims that proposed SQL is byte-for-byte unchanged or a verified token match.</li>
