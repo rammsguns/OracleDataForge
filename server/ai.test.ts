@@ -274,6 +274,56 @@ test('request validation rejects injected roles, tool messages and oversized sou
   assert.match(aiSystemPrompt('document', 'Database A', 'APP', true), /BOTH package specification and body/);
 });
 
+test('describe_object retains composite constraint order and reports inaccessible constraints separately', async () => {
+  const constraints = [
+    { CONSTRAINT_NAME: 'PK_FILTER', CONSTRAINT_TYPE: 'P', STATUS: 'ENABLED', VALIDATED: 'VALIDATED', COLUMN_NAME: 'REPORT_ID', POSITION: 1 },
+    { CONSTRAINT_NAME: 'PK_FILTER', CONSTRAINT_TYPE: 'P', STATUS: 'ENABLED', VALIDATED: 'VALIDATED', COLUMN_NAME: 'FILTER_ID', POSITION: 2 },
+  ];
+  const query: AiQuery = async (sql, binds, limit) => {
+    assert.deepEqual(binds, { owner: 'APP', name: 'FILTERS' });
+    assert.match(sql, /^SELECT /);
+    if (sql.includes('FROM all_constraints')) {
+      assert.match(sql, /cc.owner = c.owner/);
+      assert.match(sql, /cc.table_name = c.table_name/);
+      assert.match(sql, /ORDER BY c.constraint_name, cc.position/);
+      assert.equal(limit, 151);
+      return constraints;
+    }
+    return [];
+  };
+  const result = await runAiTool('describe_object', { name: 'filters' }, 'APP', query) as { constraints: { rows: unknown[]; unavailable?: boolean }; columns: { rows: unknown[] } };
+  assert.deepEqual(result.constraints.rows, constraints);
+  const denied = await runAiTool('describe_object', { name: 'filters' }, 'APP', async (...args) => {
+    if (args[0].includes('FROM all_constraints')) throw new Error('ORA-00942: private details');
+    return query(...args);
+  }) as typeof result;
+  assert.deepEqual(denied.constraints, { evidence: 'ALL_CONSTRAINTS / ALL_CONS_COLUMNS', unavailable: true, error: 'ORA-00942' });
+  assert.deepEqual(denied.columns.rows, []);
+});
+
+test('SQL review receives full CLOB metadata and disabled keys without treating the proposal as executed', async t => {
+  let round = 0;
+  const column = { COLUMN_NAME: 'VALUE_TEXT', DATA_TYPE: 'CLOB', NULLABLE: 'Y', CHAR_LENGTH: 0 };
+  const constraint = { CONSTRAINT_NAME: 'UQ_FILTER', CONSTRAINT_TYPE: 'U', STATUS: 'DISABLED', VALIDATED: 'NOT VALIDATED', COLUMN_NAME: 'FILTER_ID', POSITION: 1 };
+  const fixture = await server(t, mockClient(body => {
+    const messages = body.messages as Message[];
+    assert.match(messages[0].content!, /Never silently introduce SUBSTR/);
+    assert.match(messages[0].content!, /JSON arrays change a delimited\/scalar output contract/);
+    assert.match(messages[0].content!, /NULL ON NULL/);
+    assert.match(messages[0].content!, /do not compile, execute or validate the proposed SQL/);
+    if (round++ === 0) return stream(packet({ tool_calls: [{ index: 0, id: 'describe', function: { name: 'describe_object', arguments: '{"name":"FILTERS"}' } }] }, 'tool_calls'));
+    const evidence = JSON.parse(messages.at(-1)!.content!);
+    assert.deepEqual(evidence.columns.rows, [column]);
+    assert.deepEqual(evidence.constraints.rows, [constraint]);
+    return stream(packet({ content: 'Proposal only; the constraint is disabled. No SQL was executed.' }, 'stop'));
+  }), async sql => sql.includes('FROM all_tab_columns') ? [column] : sql.includes('FROM all_constraints') ? [constraint] : []);
+  const response = await fixture.post({ action: 'plsql', question: 'Remove duplicate reports without losing filter values.', connectionId: 'db-a' });
+  const body = await response.text();
+  assert.equal(round, 2);
+  assert.match(body, /DISABLED/);
+  assert.match(body, /"outcome":"complete"/);
+});
+
 test('native route completes evidence/tool round trips on the selected connection only', async t => {
   let rounds = 0; const queries: string[] = [];
   const client = mockClient(body => {

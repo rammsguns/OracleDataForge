@@ -275,3 +275,19 @@ provider wiring is replaced; `DATAFORGE_HARNESS_*` settings no longer enable it.
 Database evidence requires a connected target. Reconnect idle connections explicitly; AI requests do not open them. Disconnecting while a request is gathering evidence invalidates subsequent reads, including a session still being acquired.
 
 Changing a saved connection's target clears its AI conversation, including worksheet and object-editor assistants. Interrupted AI sessions are dropped from the shared pool. Valid saved AI settings override invalid environment defaults; if none are saved, administrators can correct them in Settings before AI is enabled.
+
+## SQL proposal quality
+
+The assistant is instructed to inspect relevant column types and key constraints before
+proposing changes. Object descriptions include character-length semantics and primary,
+unique and foreign-key constraints, with their enabled/validated and deferred status.
+Inaccessible or clipped metadata remains a limitation, not proof of uniqueness.
+
+SQL guidance emphasizes full CLOB values, stable ordering, nulls and associated
+value/label pairs. JSON aggregation with CLOB output must identify its result-format
+change before the SQL; callers expecting scalar or delimited text need an explicit
+adaptation. Truncating values to fit an aggregate is not a lossless fix.
+
+These are model instructions, not a SQL correctness guarantee. Metadata inspection
+does not execute or compile proposals. Review the actual SQL and use representative
+long-value, null, escaping and cardinality tests before applying database changes.
