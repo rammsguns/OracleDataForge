@@ -274,7 +274,7 @@ test('request validation rejects injected roles, tool messages and oversized sou
   assert.match(aiSystemPrompt('document', 'Database A', 'APP', true), /BOTH package specification and body/);
 });
 
-test('minimum context budget admits connected Viewer requests with SQL guidance', async t => {
+test('minimum context budget admits every connected role and action with SQL guidance', async t => {
   let calls = 0;
   const fixture = await server(t, mockClient(body => {
     calls++;
@@ -282,12 +282,12 @@ test('minimum context budget admits connected Viewer requests with SQL guidance'
     assert.match(messages[0].content!, /NULL ON NULL RETURNING CLOB/);
     return stream(packet({ content: 'Help is available.' }, 'stop'));
   }), async () => [], undefined, readAiConfig({ DATAFORGE_AI_CONTEXT_CHARS: '16000' }));
-  for (const action of AI_ACTIONS) {
-    const response = await fixture.post({ action, question: 'Help', connectionId: 'db-a' }, 'Viewer');
-    assert.equal(response.status, 200, await response.clone().text());
+  for (const role of ['Viewer', 'Developer', 'Administrator']) for (const action of AI_ACTIONS) {
+    const response = await fixture.post({ action, question: 'Help', connectionId: 'db-a' }, role);
+    assert.equal(response.status, 200, role + ': ' + action + ': ' + await response.clone().text());
     assert.match(await response.text(), /"outcome":"complete"/);
   }
-  assert.equal(calls, AI_ACTIONS.length);
+  assert.equal(calls, AI_ACTIONS.length * 3);
 });
 
 test('describe_object retains composite constraint order and reports inaccessible constraints separately', async () => {
