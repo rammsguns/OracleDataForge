@@ -66,6 +66,7 @@ import oracledb from "oracledb";
 import { compareCatalog, compareCatalogTypes, readCatalogTypes, compareSchema, compareSchemaObjects } from "./schemaCompare.ts";
 import { buildPackageInstall, expandPackageSelection, dependencyOrder, packageMetadataTimeout } from "./packageInstall.ts";
 import type { SchemaCompareRequest } from "../src/utils/schemaCompare.ts";
+import { ROUTINE_CURSOR_DEFAULT_ROWS, ROUTINE_CURSOR_MAX_ROWS } from "../src/utils/routineCursorLimits.ts";
 
 oracledb.fetchAsString = [oracledb.CLOB];
 // Thin mode sends this as V$SESSION.PROGRAM for every pool and standalone session.
@@ -7336,12 +7337,12 @@ interface RoutineRunBody {
   member?: string;
   overload?: string | null;
   args: RoutineArgInput[];
+  cursorRowLimit: number;
   /** hand-written anonymous block to run instead of the generated call (SQL Developer's
    *  "Run PL/SQL" dialog: the block is editable and IS what executes) */
   block?: string;
 }
 
-const ROUTINE_CURSOR_MAX = 100;
 const ROUTINE_BLOCK_MAX = 64_000;
 const ROUTINE_BLOCK_MAX_BINDS = 32;
 
@@ -7351,6 +7352,10 @@ function readRoutineRunBody(body: unknown): { body: RoutineRunBody } | { error: 
   if (typeof b.name !== "string" || !b.name.trim()) return { error: "Missing routine name." };
   if (b.member !== undefined && typeof b.member !== "string") return { error: "member must be a string (the package member to run)." };
   if (b.overload !== undefined && b.overload !== null && typeof b.overload !== "string") return { error: "overload must be a string or null." };
+  const cursorRowLimit = b.cursorRowLimit === undefined ? ROUTINE_CURSOR_DEFAULT_ROWS : b.cursorRowLimit;
+  if (!Number.isInteger(cursorRowLimit) || cursorRowLimit < 1 || cursorRowLimit > ROUTINE_CURSOR_MAX_ROWS) {
+    return { error: `cursorRowLimit must be an integer between 1 and ${ROUTINE_CURSOR_MAX_ROWS}.` };
+  }
   let block: string | undefined;
   if (b.block !== undefined) {
     if (typeof b.block !== "string") return { error: "block must be a string (the PL/SQL block to run)." };
@@ -7377,7 +7382,7 @@ function readRoutineRunBody(body: unknown): { body: RoutineRunBody } | { error: 
       return { error: `args[${i}].value must be a string or null (the UI sends every value as text; the server converts by the declared type).` };
     args.push({ name: a.name, value: a.value ?? null, useDefault: a.useDefault === true });
   }
-  return { body: { name: b.name.trim(), member: b.member?.trim() || undefined, overload: b.overload ?? null, args, ...(block ? { block } : {}) } };
+  return { body: { name: b.name.trim(), member: b.member?.trim() || undefined, overload: b.overload ?? null, args, cursorRowLimit, ...(block ? { block } : {}) } };
 }
 
 /** Bind placeholders used by a hand-written block, ignoring anything inside string
@@ -7487,16 +7492,25 @@ interface RoutineRunResult {
 }
 
 /** Drain one REF CURSOR bind into a grid; one row past the cap makes truncation detectable. */
-async function readRoutineCursor(label: string, rsUnknown: unknown, into: RoutineRunResult["cursors"]): Promise<void> {
+async function readRoutineCursor(label: string, rsUnknown: unknown, limit: number, into: RoutineRunResult["cursors"]): Promise<void> {
   const rs = rsUnknown as oracledb.ResultSet<unknown[]> | undefined;
   if (!rs || typeof rs.getRows !== "function") return;
   try {
-    const raw = await rs.getRows(ROUTINE_CURSOR_MAX + 1);
+    const rows: RoutineRunResult["cursors"][number]["rows"] = [];
+    let truncated = false;
+    while (true) {
+      const remaining = limit - rows.length;
+      const batchSize = Math.min(1_000, remaining + 1);
+      const batch = await rs.getRows(batchSize);
+      for (const row of batch.slice(0, remaining)) rows.push(row.map(mapVal));
+      truncated = batch.length > remaining;
+      if (truncated || batch.length < batchSize) break;
+    }
     into.push({
       name: label,
       columns: (rs.metaData ?? []).map((m) => m.name),
-      rows: raw.slice(0, ROUTINE_CURSOR_MAX).map((row) => (row as unknown[]).map(mapVal)),
-      truncated: raw.length > ROUTINE_CURSOR_MAX,
+      rows,
+      truncated,
     });
   } finally {
     try { await rs.close(); } catch { /* already drained */ }
@@ -7520,7 +7534,8 @@ async function oraRoutineRun(
   c: LiveConnection,
   meta: RoutineMeta,
   member: RoutineMember,
-  args: RoutineArgInput[]
+  args: RoutineArgInput[],
+  cursorRowLimit: number
 ): Promise<RoutineRunResult | { error: string }> {
   const isPkg = meta.type === "PACKAGE";
   const qname = isPkg ? `${oraQuotedIdent(meta.name)}.${oraQuotedIdent(member.name)}` : oraQuotedIdent(meta.name);
@@ -7593,11 +7608,11 @@ async function oraRoutineRun(
     let returnValue: string | number | null | undefined;
     if (!execErr) {
       for (const { key, p } of outOrder) {
-        if (p.bindKind === "cursor") await readRoutineCursor(p.name, outBinds[key], cursors);
+        if (p.bindKind === "cursor") await readRoutineCursor(p.name, outBinds[key], cursorRowLimit, cursors);
         else outParams.push({ name: p.name, dataType: p.dataType, value: plainBindValue(outBinds[key]) });
       }
       if (member.kind === "FUNCTION") {
-        if (member.returnBindKind === "cursor") await readRoutineCursor("RETURN", outBinds.ret, cursors);
+        if (member.returnBindKind === "cursor") await readRoutineCursor("RETURN", outBinds.ret, cursorRowLimit, cursors);
         else returnValue = plainBindValue(outBinds.ret);
       }
     }
@@ -7628,7 +7643,8 @@ async function oraRoutineRunBlock(
   c: LiveConnection,
   meta: RoutineMeta,
   member: RoutineMember | null,
-  block: string
+  block: string,
+  cursorRowLimit: number
 ): Promise<RoutineRunResult | { error: string }> {
   const names = plsqlBindNames(block);
   if (names.length > ROUTINE_BLOCK_MAX_BINDS) {
@@ -7678,7 +7694,7 @@ async function oraRoutineRunBlock(
     const cursors: RoutineRunResult["cursors"] = [];
     if (!execErr) {
       for (const o of outs) {
-        if (o.kind === "cursor") await readRoutineCursor(o.name, outBinds[o.name], cursors);
+        if (o.kind === "cursor") await readRoutineCursor(o.name, outBinds[o.name], cursorRowLimit, cursors);
         else outParams.push({ name: o.name, dataType: o.dataType, value: plainBindValue(outBinds[o.name]) });
       }
     }
@@ -7716,7 +7732,7 @@ app.get("/api/connections/:id/routine", requireSchemaMetadataAccess, async (req,
 
 /** Run a procedure/function with bound parameter values, or the caller's own PL/SQL block
  *  (Oracle only). Body: { name, member?, overload?, args: { name, value, useDefault? }[],
- *  block?, confirm }. `block` wins: it runs verbatim and the args are ignored. */
+ *  block?, cursorRowLimit?, confirm }. `block` runs verbatim and the args are ignored. */
 app.post("/api/connections/:id/routine/run", requireFullAccess, async (req, res) => {
   const c = registry.get(routeId(req));
   if (!c) return res.status(404).json({ error: "Unknown connection (backend may have restarted — recreate it)" });
@@ -7758,7 +7774,7 @@ app.post("/api/connections/:id/routine/run", requireFullAccess, async (req, res)
           confirmLabel: "Run block",
         }));
       }
-      const outBlock = await oraRoutineRunBlock(c, meta, member ?? null, body.block);
+      const outBlock = await oraRoutineRunBlock(c, meta, member ?? null, body.block, body.cursorRowLimit);
       if ("error" in outBlock && !("ok" in outBlock)) return res.status(400).json({ error: outBlock.error });
       return res.json(outBlock);
     }
@@ -7799,7 +7815,7 @@ app.post("/api/connections/:id/routine/run", requireFullAccess, async (req, res)
         confirmLabel: "Run",
       }));
     }
-    const out = await oraRoutineRun(c, meta, member, body.args);
+    const out = await oraRoutineRun(c, meta, member, body.args, body.cursorRowLimit);
     if ("error" in out && !("ok" in out)) return res.status(400).json({ error: out.error });
     res.json(out);
   } catch (e) {

@@ -20,6 +20,7 @@ import {
   ConfirmRequiredError,
   type RoutineMeta,
   type RoutineParam,
+  type RoutineCursor,
   type RoutineRunResult,
 } from "../utils/api";
 import RoutineNavigator, { routineMemberKey } from "./RoutineNavigator";
@@ -29,8 +30,11 @@ import { generateRoutineBlock } from "../utils/plsqlBlock";
 import { download } from "../utils/sql";
 import { getRunBuffer, runKey, setRunBuffer, type ArgState, type BlockState, type RoutineTestCase } from "../utils/runBuffers";
 import { editableArg, inputError, matchesExpected } from "../utils/routineTesting";
+import { ROUTINE_CURSOR_DEFAULT_ROWS, ROUTINE_CURSOR_MAX_ROWS } from "../utils/routineCursorLimits";
 
 const memberKeyOf = routineMemberKey;
+const CURSOR_ROW_LIMIT_OPTIONS = [ROUTINE_CURSOR_DEFAULT_ROWS, 10_000, 25_000, 50_000, ROUTINE_CURSOR_MAX_ROWS];
+const CURSOR_PAGE_SIZE = 250;
 
 /** Examples are placeholders; inputs always start editable. */
 const freshArg = (): ArgState => ({ value: "", isNull: false, useDefault: false });
@@ -44,17 +48,23 @@ const PLACEHOLDER: Record<string, string> = {
 
 const isInput = (p: RoutineParam) => p.direction !== "OUT";
 
-function CursorGrid({ name, columns, rows, truncated }: { name: string; columns: string[]; rows: (string | number | null)[][]; truncated: boolean }) {
+function CursorGrid({ name, columns, rows, truncated }: RoutineCursor) {
+  const [page, setPage] = useState(0);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const pageCount = Math.ceil(rows.length / CURSOR_PAGE_SIZE);
+  const first = page * CURSOR_PAGE_SIZE;
+  const end = Math.min(first + CURSOR_PAGE_SIZE, rows.length);
+
   return (
     <div>
-      <div className="flex items-center gap-2 mb-1 text-[11px] font-semibold text-soft">
+      <div className="flex flex-wrap items-center gap-2 mb-1 text-[11px] font-semibold text-soft">
         <span className="font-mono">{name}</span>
         <span className="text-mute font-normal">
-          {rows.length} row{rows.length === 1 ? "" : "s"}
-          {truncated && <span className="text-warn"> · showing first {rows.length} (truncated)</span>}
+          {rows.length.toLocaleString()} row{rows.length === 1 ? "" : "s"} loaded
+          {truncated && <span className="text-warn"> · row limit reached</span>}
         </span>
       </div>
-      <div className="max-h-56 overflow-auto border border-bdrsoft rounded">
+      <div ref={gridRef} className="max-h-56 overflow-auto border border-bdrsoft rounded">
         <table className="w-full text-[11.5px] font-mono">
           <thead className="sticky top-0 bg-panel2">
             <tr>
@@ -64,8 +74,8 @@ function CursorGrid({ name, columns, rows, truncated }: { name: string; columns:
             </tr>
           </thead>
           <tbody>
-            {rows.map((r, i) => (
-              <tr key={i} className="odd:bg-panel even:bg-panel2/40">
+            {rows.slice(first, end).map((r, i) => (
+              <tr key={first + i} className="odd:bg-panel even:bg-panel2/40">
                 {r.map((v, j) => (
                   <td key={j} className="px-2 py-0.5 border-b border-bdrsoft/60 whitespace-nowrap max-w-[22rem] overflow-hidden text-ellipsis">
                     {v === null ? <span className="text-mute italic">NULL</span> : String(v)}
@@ -76,6 +86,22 @@ function CursorGrid({ name, columns, rows, truncated }: { name: string; columns:
           </tbody>
         </table>
       </div>
+      {pageCount > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 mt-1 text-[11px] text-mute">
+          <span>Rows {(first + 1).toLocaleString()}–{end.toLocaleString()} of {rows.length.toLocaleString()}</span>
+          <select
+            aria-label={`Page for ${name}`}
+            className={`${inputCls} !w-auto`}
+            value={page}
+            onChange={e => {
+              setPage(Number(e.target.value));
+              if (gridRef.current) gridRef.current.scrollTop = 0;
+            }}
+          >
+            {Array.from({ length: pageCount }, (_, i) => <option key={i} value={i}>Page {i + 1} of {pageCount}</option>)}
+          </select>
+        </div>
+      )}
     </div>
   );
 }
@@ -93,6 +119,7 @@ function LiveRoutineRunner({ connId, routine }: { connId: string; routine: strin
   const [running, setRunning] = useState(false);
   const [parameterWidth, setParameterWidth] = useState(480);
   const [parameterHeight, setParameterHeight] = useState(28);
+  const [cursorRowLimit, setCursorRowLimit] = useState(mem?.cursorRowLimit ?? ROUTINE_CURSOR_DEFAULT_ROWS);
   const [result, setResult] = useState<RoutineRunResult | null>(mem?.result ?? null);
   const [showBlock, setShowBlock] = useState(false);
   const [mode, setMode] = useState<"form" | "block">(mem?.mode ?? "form");
@@ -118,9 +145,9 @@ function LiveRoutineRunner({ connId, routine }: { connId: string; routine: strin
   // keep everything while this tab is unmounted (inactive workspace tabs unmount)
   useEffect(() => {
     setRunBuffer(memKey, {
-      memberKey, values: argStates, mode, blocks, result, cases, expectation, checkResult,
+      memberKey, values: argStates, mode, blocks, result, cases, expectation, checkResult, cursorRowLimit,
     });
-  }, [memKey, memberKey, argStates, mode, blocks, result, cases, expectation, checkResult]);
+  }, [memKey, memberKey, argStates, mode, blocks, result, cases, expectation, checkResult, cursorRowLimit]);
 
   const isPkg = meta?.type === "PACKAGE";
   const member = useMemo(() => {
@@ -201,7 +228,7 @@ function LiveRoutineRunner({ connId, routine }: { connId: string; routine: strin
     if (!meta || !member) return null;
     return api.routineRun(
       connId,
-      { name: meta.name, member: isPkg ? member.name : undefined, overload: member.overload, args, ...(plsql ? { block: plsql } : {}) },
+      { name: meta.name, member: isPkg ? member.name : undefined, overload: member.overload, args, cursorRowLimit, ...(plsql ? { block: plsql } : {}) },
       confirmed
     );
   };
@@ -305,7 +332,19 @@ function LiveRoutineRunner({ connId, routine }: { connId: string; routine: strin
         <Badge tone="accent">{meta.type}</Badge>
         {isPkg && <span className="routine-active-member" title={target}>{member.name}{member.overload ? ` · overload ${member.overload}` : ""}</span>}
         {!isPkg && <Badge tone="neutral">{member.kind}</Badge>}
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <label className="flex items-center gap-1.5 text-[11px] text-mute" title="Maximum rows to fetch per cursor on the next run">
+            Cursor row limit
+            <select
+              aria-label="Cursor row limit"
+              className={`${inputCls} !w-auto`}
+              disabled={running}
+              value={cursorRowLimit}
+              onChange={e => setCursorRowLimit(Number(e.target.value))}
+            >
+              {CURSOR_ROW_LIMIT_OPTIONS.map(limit => <option key={limit} value={limit}>{limit.toLocaleString()}</option>)}
+            </select>
+          </label>
           {/* what Run executes — the parameter grid's typed binds, or the block as written */}
           <div className="flex rounded-md border border-bdr overflow-hidden text-[11.5px] font-medium" role="group" aria-label="Run mode">
             {(["form", "block"] as const).map((m) => (

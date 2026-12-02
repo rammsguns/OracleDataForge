@@ -187,6 +187,10 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.12 — 2026-12-02</div>
+              <ul className="list-disc pl-4 space-y-1 mb-3">
+                <li>Package tests load up to 5,000 rows per cursor by default, with options up to 100,000 and pagination for the loaded results.</li>
+              </ul>
               <div className="font-mono text-accenthi">1.4.11 — 2026-12-02</div>
               <ul className="list-disc pl-4 space-y-1 mb-3">
                 <li>Adjust and save the font size of the worksheet’s Query Result grid, tabs, menus, and buttons.</li>
