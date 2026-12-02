@@ -17,6 +17,7 @@ import { selectManagementQueries } from "./dbaManagement.ts";
 import { AiConnectionAccess, AiConnectionUnavailable } from "./ai/connectionAccess.ts";
 import { registerAiRoutes } from "./ai/routes.ts";
 import { globalSessionsSql, localSessionsSql, globalConnectInfoSql, localConnectInfoSql, killSessionSql, sessionIdentifier, sessionResourcesSql, sessionResourceStats } from "./oracleSessions.ts";
+import { closeOraPool, getOraPool, setOraSessionModule, testOracleConnection } from "./oracleConnection.ts";
 import compression from "compression";
 import { AuthConcurrency } from "./authConcurrency.ts";
 import { loadUserStore, type Role, type StoredUser } from "./userStore.ts";
@@ -165,7 +166,6 @@ interface ConnConfig {
 
 interface LiveConnection extends ConnConfig {
   id: string;
-  oraPool?: oracledb.Pool;
   /** Cached answer to "is the connected schema Oracle-maintained (SYS, SYSTEM, XDB…)?".
    *  It cannot change for a given user, and PUT replaces the entry, so caching is safe. */
   oracleMaintained?: boolean;
@@ -253,7 +253,7 @@ function warnIfPlaintextCredentials() {
 function saveRegistry() {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    const arr = [...registry.values()].map(({ oraPool, ...cfg }) => cfg);
+    const arr = [...registry.values()];
     if (arr.length) warnIfPlaintextCredentials();
     fs.writeFileSync(DATA_FILE, CREDENTIALS_KEY ? JSON.stringify(encryptRegistry(arr), null, 2) : JSON.stringify(arr, null, 2), { mode: 0o600 });
   } catch (e) {
@@ -530,15 +530,9 @@ function wouldOrphanAdministrators(targetId: string, roleOverride?: Role, status
  */
 async function closePools(c: LiveConnection): Promise<boolean> {
   aiConnections.disconnect(c);
-  let wasOpen = await worksheetSessions.closeDatabase(c.id);
-  if (c.oraPool) {
-    wasOpen = true;
-    try {
-      await c.oraPool.close(0);
-    } catch { /* already closed */ }
-    c.oraPool = undefined;
-  }
-  return wasOpen;
+  const worksheetsWereOpen = await worksheetSessions.closeDatabase(c.id);
+  const poolWasOpen = await closeOraPool(c);
+  return worksheetsWereOpen || poolWasOpen;
 }
 
 function pickConfig(body: any): ConnConfig {
@@ -935,20 +929,11 @@ function oraWalletOptions(c: ConnConfig): oracledb.ConnectionAttributes {
   return { configDir: dir, walletLocation: dir, ...(c.walletPassword ? { walletPassword: c.walletPassword } : {}) };
 }
 
-function setOraSessionModule(conn: oracledb.Connection): oracledb.Connection {
-  conn.module = "SQL Developer";
-  return conn;
-}
-
-async function getOraPool(c: LiveConnection): Promise<oracledb.Pool> {
-  if (!c.oraPool) {
-    c.oraPool = await oracledb.createPool({
-      user: c.user, password: c.password, connectString: oraConnectString(c),
-      ...oraWalletOptions(c),
-      poolMin: 0, poolMax: 4, connectTimeout: 8,
-    });
-  }
-  return c.oraPool;
+function oraConnectionOptions(c: ConnConfig): oracledb.ConnectionAttributes {
+  return {
+    user: c.user, password: c.password, connectString: oraConnectString(c),
+    ...oraWalletOptions(c), connectTimeout: 8,
+  };
 }
 
 /**
@@ -961,32 +946,22 @@ async function getOraConn(c: LiveConnection): Promise<oracledb.Connection> {
   let conn: oracledb.Connection;
   if (privilege !== undefined) {
     conn = await setOraSessionModule(await oracledb.getConnection({
-      user: c.user, password: c.password, connectString: oraConnectString(c),
-      ...oraWalletOptions(c),
-      privilege, connectTimeout: 8,
+      ...oraConnectionOptions(c), privilege,
     }));
   }
   else {
-    const pool = await getOraPool(c);
+    const pool = await getOraPool(c, () => ({ ...oraConnectionOptions(c), poolMin: 0, poolMax: 4 }));
     conn = await setOraSessionModule(await pool.getConnection());
   }
   return aiConnections.acceptConnection(c, availability, conn, session => session.close({ drop: true }).catch(() => {}));
 }
 
 async function oraTest(cfg: ConnConfig): Promise<string> {
-  const role = effectiveRole(cfg);
   const privilege = oraPrivilege(cfg);
-  const conn = await oracledb.getConnection({
-    user: cfg.user, password: cfg.password, connectString: oraConnectString(cfg), connectTimeout: 8,
-    ...oraWalletOptions(cfg),
+  return testOracleConnection({
+    ...oraConnectionOptions(cfg),
     ...(privilege !== undefined ? { privilege } : {}),
-  });
-  setOraSessionModule(conn);
-  await conn.execute("SELECT 1 FROM dual");
-  const v = conn.oracleServerVersionString;
-  await conn.close();
-  // Naming the role back is how the user sees that SYS picked up SYSDBA without being asked.
-  return `Oracle Database ${v}${role === "default" ? "" : ` (as ${role})`}`;
+  }, effectiveRole(cfg));
 }
 
 /**
@@ -5206,7 +5181,7 @@ async function runTest(cfg: ConnConfig) {
  */
 app.get("/api/connections", (_req, res) => {
   const connections = [...registry.values()].map((c) => {
-    const { password: _pw, walletPassword: _wp, oraPool: _op, oracleMaintained: _om, ...safe } = c;
+    const { password: _pw, walletPassword: _wp, oracleMaintained: _om, ...safe } = c;
     return safe;
   });
   res.json({ connections });
