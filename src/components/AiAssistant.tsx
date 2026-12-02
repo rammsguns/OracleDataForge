@@ -15,9 +15,9 @@ import type { AiRunMetrics } from '../utils/aiMetrics';
 import { validAiIdeAction, type AiIdeAction, type AiViewContext } from '../utils/aiWorkspace';
 
 interface Capabilities { enabled: boolean; ready: boolean; model?: string; detail: string; databaseTools: boolean; contextWindowTokens?: number; limits?: { contextBudgetChars: number; maxOutputTokens: number; timeoutMs: number } }
-interface Props { compact?: boolean; source?: string; objectName?: string; connectionId?: string; initialAction?: AiTask; initialDatabase?: boolean; initialQuestion?: string; viewContext?: AiViewContext }
+interface Props { compact?: boolean; source?: string; objectName?: string; connectionId?: string; initialAction?: AiTask; initialDatabase?: boolean; initialQuestion?: string; viewContext?: AiViewContext; taskSelection?: number }
 let turnSequence = 0;
-export default function AiAssistant({ compact = false, source = '', objectName = '', connectionId, initialAction = 'chat', initialDatabase = true, initialQuestion = '', viewContext }: Props) {
+export default function AiAssistant({ compact = false, source = '', objectName = '', connectionId, initialAction = 'chat', initialDatabase = true, initialQuestion = '', viewContext, taskSelection }: Props) {
   const s = useStudio();
   const promptHistoryKey = aiPromptHistoryKey(s.session);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -77,8 +77,8 @@ export default function AiAssistant({ compact = false, source = '', objectName =
     interrupt(); conversation.current = null;
     setTurns([]); setBusy(false); setStatus(''); setError(''); setReopened(false);
   }, [scope]);
-  useEffect(() => { setObject(objectName); }, [objectName]);
-  useEffect(() => { setAction(initialAction); }, [initialAction]);
+  useEffect(() => { setObject(objectName); }, [objectName, taskSelection]);
+  useEffect(() => { setAction(initialAction); }, [initialAction, taskSelection]);
   useEffect(() => { setQuestion(initialQuestion); }, [initialQuestion]);
   useEffect(() => {
     const area = scrollRef.current;
@@ -208,7 +208,7 @@ export default function AiAssistant({ compact = false, source = '', objectName =
       <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all bg-bg p-2">{viewContext.snapshot}</pre>
     </details>}
     <div ref={scrollRef} className="overflow-y-auto overflow-x-hidden min-h-16 flex-1 p-3 space-y-4" aria-label="AI conversation" aria-busy={busy}>
-      {!turns.length && <div className="max-w-3xl mx-auto py-3 space-y-3"><p className="font-semibold text-ink">What would you like to work on?</p><p className="text-[12px] text-mute">Ask about your database, build PL/SQL, investigate a slow query, or create a package document with API details and dependencies.</p><div className="flex flex-wrap gap-2">{AI_TASKS.filter(task => task.id !== 'chat').map(task => <Btn key={task.id} variant="outline" onClick={() => setAction(task.id)}>{task.label}</Btn>)}</div></div>}
+      {!turns.length && <div className="max-w-3xl mx-auto py-3 space-y-3"><p className="font-semibold text-ink">What would you like to work on?</p><p className="text-[12px] text-mute">Ask about your database, build PL/SQL, investigate a slow query, or create a package document with API details and dependencies.</p><div className="flex flex-wrap gap-2">{AI_TASKS.filter(task => task.id !== 'chat' && !task.id.startsWith('package-')).map(task => <Btn key={task.id} variant="outline" onClick={() => setAction(task.id)}>{task.label}</Btn>)}</div></div>}
       {turns.map(turn => <article key={turn.id} className={`max-w-5xl mx-auto rounded-lg p-3 min-w-0 ${turn.role === 'user' ? 'bg-panel3 border border-bdrsoft' : 'bg-panel2'}`} aria-label={turn.role === 'user' ? 'Your question' : 'AI response'}>
         <div className="flex flex-wrap gap-2 items-center mb-2 text-[11px] text-mute"><strong className="text-accenthi">{turn.role === 'user' ? 'You' : 'Strata Local'}</strong>{turn.state && turn.state !== 'complete' && <span>{turn.state}</span>}
           {turn.role === 'assistant' && turn.content && turn.state !== 'streaming' && <div className="ml-auto flex gap-1"><Btn onClick={() => void copyText(turn.content).then(() => s.toast('success', 'Answer copied')).catch(() => s.toast('error', 'Could not copy answer'))}><Copy size={11} />Copy</Btn><Btn onClick={() => exportDocument(turn)}><FileText size={11} />Save .md</Btn></div>}</div>

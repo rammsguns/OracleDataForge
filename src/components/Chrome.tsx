@@ -187,6 +187,11 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.10 — 2026-12-02</div>
+              <ul className="list-disc pl-4 space-y-1 mb-3">
+                <li>Use AI in the package editor to find bugs, propose fixes, and add procedures or functions from requirements or existing routines.</li>
+                <li>Generate package tests and validate them against supplied execution results.</li>
+              </ul>
               <div className="font-mono text-accenthi">1.4.9 — 2026-12-02</div>
               <ul className="list-disc pl-4 space-y-1 mb-3">
                 <li>Prevent duplicate Oracle pools when requests overlap, and close pools still opening when you disconnect.</li>

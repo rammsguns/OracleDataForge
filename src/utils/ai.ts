@@ -9,8 +9,17 @@ export const AI_TASKS = [
   { id: 'document', label: 'Document an object', hint: 'Create technical documentation for a package, routine, table, or view.' },
   { id: 'troubleshoot', label: 'Troubleshoot', hint: 'Investigate an Oracle error, invalid object, or failed Scheduler job.' },
   { id: 'tests', label: 'Create tests', hint: 'Generate a test plan and test scripts for SQL or PL/SQL.' },
+  { id: 'package-find-bugs', label: 'Find bugs', hint: 'Review the package for bugs. Optionally name a routine or area to focus on.' },
+  { id: 'package-fix-bug', label: 'Fix a bug', hint: 'Describe the bug, affected routine, expected behavior, or Oracle error. If available, attach the editor diagnostics.' },
+  { id: 'package-procedure-from-existing', label: 'Add procedure based on existing code', hint: 'Name the routine to use as a reference and describe the new procedure and how it should differ.' },
+  { id: 'package-function-from-existing', label: 'Add function based on existing code', hint: 'Name the routine to use as a reference and describe the new function, including what it should return.' },
+  { id: 'package-new-procedure', label: 'Add new procedure', hint: 'Describe the procedure’s purpose, parameters, expected behavior, and whether it should be public or private.' },
+  { id: 'package-new-function', label: 'Add new function', hint: 'Describe the function’s purpose, inputs, return value, and whether it should be public or private.' },
+  { id: 'package-tests', label: 'Create package tests', hint: 'Generate package tests with assertions and expected results. Optionally name the routines, cases, or test framework.' },
+  { id: 'package-validate-tests', label: 'Validate package tests', hint: 'Paste the test script, expected results, actual output, or Oracle errors. Name the routine or overload if known.' },
 ] as const;
 export type AiTask = typeof AI_TASKS[number]['id'];
+export const PACKAGE_AI_TASKS = AI_TASKS.filter(task => task.id === 'document' || task.id.startsWith('package-'));
 export interface AiTurn {
   id: string; role: 'user' | 'assistant'; content: string;
   state?: 'streaming' | 'complete' | 'incomplete' | 'cancelled' | 'error';
