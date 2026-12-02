@@ -20,6 +20,7 @@ export interface RunBuffer {
   cases?: RoutineTestCase[];
   expectation?: { enabled: boolean; value: string; isNull: boolean };
   checkResult?: string | null;
+  cursorRowLimit?: number;
   /** `${member.name}#${member.overload ?? ""}` of the selected member */
   memberKey: string | null;
   /** memberKey → param name → form state */

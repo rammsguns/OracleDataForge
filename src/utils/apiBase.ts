@@ -389,6 +389,8 @@ export interface RoutineRunRequest {
   member?: string;
   overload?: string | null;
   args: RoutineArgInput[];
+  /** Maximum rows to fetch from each cursor returned by this run. */
+  cursorRowLimit?: number;
   /** hand-written anonymous block; when present it runs verbatim and `args` is ignored */
   block?: string;
 }

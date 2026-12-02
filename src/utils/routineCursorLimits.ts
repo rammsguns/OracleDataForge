@@ -1,0 +1,2 @@
+export const ROUTINE_CURSOR_DEFAULT_ROWS = 5_000;
+export const ROUTINE_CURSOR_MAX_ROWS = 100_000;
