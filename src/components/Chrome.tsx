@@ -187,6 +187,11 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.8 — 2026-12-01</div>
+              <ul className="list-disc pl-4 space-y-1 mb-3">
+                <li>Prevent saved-password disclosure after an Administrator account changes during verification.</li>
+                <li>Limit simultaneous Administrator password checks when revealing saved Oracle passwords.</li>
+              </ul>
               <div className="font-mono text-accenthi">1.4.7 — 2026-12-01</div>
               <ul className="list-disc pl-4 space-y-1 mb-3">
                 <li>Fix Ctrl+Z undo and Ctrl+Y / Ctrl+Shift+Z redo across object editors (packages spec/body, functions, procedures, triggers, types, and views) and the SQL worksheet.</li>
