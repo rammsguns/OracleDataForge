@@ -8,9 +8,10 @@ import { aiDatabaseTools, boundToolResult, runAiTool, type AiQuery } from './too
 import { ideTool, proposeIdeAction } from './ideTools.ts';
 import { AI_IDE_FEATURES, AI_VIEW_LIMIT, canOpenAiFeature, type AiViewContext } from '../../src/utils/aiWorkspace.ts';
 import type { AiRunMetrics } from '../../src/utils/aiMetrics.ts';
+import { AI_TASKS, type AiTask } from '../../src/utils/ai.ts';
 
-export const AI_ACTIONS = ['chat', 'explain', 'plsql', 'tune', 'document', 'troubleshoot', 'tests'] as const;
-export type AiAction = typeof AI_ACTIONS[number];
+export const AI_ACTIONS = AI_TASKS.map(task => task.id);
+export type AiAction = AiTask;
 export interface AiRequest {
   action: AiAction; question: string; connectionId: string; source: string; objectName: string;
   history: { role: 'user' | 'assistant'; content: string }[];
@@ -44,6 +45,8 @@ export function parseAiRequest(body: unknown): AiRequest {
   return { action: action as AiAction, question, source, connectionId: field('connectionId', 200), objectName: field('objectName', 300), history: history.map(turn => ({ role: turn.role, content: turn.content })), ...(viewContext ? { viewContext } : {}) };
 }
 
+const ADD_PACKAGE_ROUTINE = 'Check names and overloads. Clarify missing requirements. Preserve existing APIs. Give insertion points, a matching spec declaration for public routines, body code, compile order and a smoke test.';
+
 const GUIDANCE: Record<AiAction, string> = {
   chat: 'Help with any Oracle database development, administration, design, security, migration or operational task. Give practical steps and reviewable SQL when useful.',
   explain: 'Explain the selected SQL or PL/SQL, its behavior, inputs, outputs, dependencies, edge cases and transaction effects. Ground object details in source.',
@@ -52,6 +55,14 @@ const GUIDANCE: Record<AiAction, string> = {
   document: 'Document the object in Markdown: purpose, coverage, API/overloads, inputs/outputs, workflow, tables read/written with source lines, dependencies/callers, jobs, transactions/side effects, exceptions, security, performance, examples, tests and unknowns. Read BOTH package specification and body, all pages, signatures and dependencies; disclose unread source. Separate static evidence, inferred intent and dynamic SQL unknowns. Include an evidence-based fenced mermaid flowchart.',
   troubleshoot: 'Investigate errors, failed jobs, invalid objects and incidents. Gather relevant compilation errors, source, dependencies, Scheduler outcomes or live performance evidence. Separate observed facts, ranked hypotheses, diagnostic SQL and suggested fixes. Explain verification and rollback limits.',
   tests: 'Create a practical Oracle SQL/PLSQL test plan and proposed test scripts: normal, boundary, null, error, privilege, transaction and regression cases. Use observed routine signatures. Mark setup/cleanup and side effects; never execute tests yourself.',
+  'package-find-bugs': 'Review the package specification and implementation for defects. Rank findings by severity and include the routine, source part and line, triggering conditions, impact and suggested verification. Distinguish confirmed defects from hypotheses and state which source was reviewed. Focus on correctness, overloads, NULL handling, exceptions, transactions and edge cases.',
+  'package-fix-bug': 'Use the reported behavior and any attached compiler diagnostics to identify the defect in the actual package implementation. Ask for the symptom or routine when the supplied evidence is insufficient. Propose a minimal fix with exact edit locations and a regression test, preserving public signatures and transaction behavior unless the fix requires a change. Explain compilation and verification steps.',
+  'package-procedure-from-existing': 'Add a procedure. Inspect the reference routine and clarify intended differences. ' + ADD_PACKAGE_ROUTINE,
+  'package-function-from-existing': 'Add a function. Inspect the reference routine and clarify differences and return type. ' + ADD_PACKAGE_ROUTINE,
+  'package-new-procedure': 'Design a new procedure from requirements. Confirm inputs, outputs and side effects. ' + ADD_PACKAGE_ROUTINE,
+  'package-new-function': 'Design a new function from requirements. Confirm inputs, return type and NULL behavior. ' + ADD_PACKAGE_ROUTINE,
+  'package-tests': 'Generate tests for observed overloads using the requested framework or PL/SQL assertion blocks. Include expected results, fixtures, cleanup, transaction effects, and normal, boundary, NULL, error and regression cases as relevant. Explain how to run tests and capture results.',
+  'package-validate-tests': 'Review supplied or earlier test scripts for signatures, assertions, fixtures, cleanup and gaps. Compare expected and actual outcomes using supplied execution output. Diagnose differences, ask for missing evidence, and separate static findings from observed pass/fail outcomes.',
 };
 
 const SOURCE_COMPARISON_GUIDANCE = `Source comparison claims: reading source is not an exact comparison. Never claim "byte-for-byte unchanged", "verbatim", "identical text" or a verified token match without actual comparison evidence for the exact original and proposed sections. If no comparison was performed, say the proposal intends to preserve the inspected logic and exact text equality was not verified. A token comparison ignores formatting/comments and does not prove byte equality or runtime equivalence. Apply this to the entire answer, including SQL comments.`;

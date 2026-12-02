@@ -12,6 +12,7 @@ Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, con
 const { createRoot } = await import('react-dom/client');
 const { StudioSnapshot, useStudio } = await import('../state/store');
 const { default: ObjectEditor } = await import('./ObjectEditor');
+const { default: AiToolPanel } = await import('./AiToolPanel');
 const { api } = await import('../utils/api');
 const { editKey, setEdits, getEdits } = await import('../utils/editBuffers');
 after(async () => { await browser.happyDOM.close(); });
@@ -94,6 +95,61 @@ test('legacy foreign-source tabs remain read-only and refresh using the resolved
   const refresh = host.querySelector('button[title="Refresh source from the database"]')!;
   await act(async () => (refresh as unknown as HTMLButtonElement).click());
   assert.deepEqual(source.mock.calls.at(-1)!.arguments, ['reader', 'ADT_PKB_ACTIVO_FIJO', 'PACKAGE', 'CAPP']);
+});
+
+test('package AI actions keep the conversation and send unsaved source for the selected task', async t => {
+  const object = 'AI_PKG';
+  const spec = 'CREATE OR REPLACE PACKAGE AI_PKG AS PROCEDURE work; END;';
+  const body = 'CREATE OR REPLACE PACKAGE BODY AI_PKG AS PROCEDURE work IS BEGIN NULL; END; END;';
+  const draft = body.replace('NULL;', 'NULL; /* unsaved */');
+  const key = editKey('test', object);
+  setEdits(key, { spec, body: draft, part: 'body', original: { spec, body }, baseline: { spec, body } });
+  t.mock.method(api, 'source', async () => ({ name: object, type: 'PACKAGE', source: spec, bodySource: body }));
+  t.mock.method(api, 'packagePresence', async () => ({ peers: [] }));
+  const requests: Record<string, unknown>[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.endsWith('capabilities')) return Response.json({ ready: true, databaseTools: true });
+    requests.push(JSON.parse(String(init?.body)));
+    return new Response('event: delta\ndata: {"text":"Package review"}\n\nevent: done\ndata: {"outcome":"complete"}\n\n');
+  });
+  const studio = { activeConnId: 'test', accessRole: 'Developer', session: null, connections: [{ id: 'test', name: 'Test', live: true, status: 'connected', user: 'APP' }], setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div'); browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  await act(async () => root.render(
+    <StudioSnapshot value={studio}>
+      <AiToolPanel tab={{ id: 'test-tab', kind: 'object', title: object, payload: object }}>
+        <ObjectEditor object={object} tabId="test-tab" />
+      </AiToolPanel>
+    </StudioSnapshot>
+  ));
+  const menu = host.querySelector('select[aria-label="AI package actions"]') as unknown as HTMLSelectElement;
+  assert.deepEqual([...menu.options].map(option => option.value), [
+    '', 'document', 'package-find-bugs', 'package-fix-bug',
+    'package-procedure-from-existing', 'package-function-from-existing',
+    'package-new-procedure', 'package-new-function', 'package-tests', 'package-validate-tests',
+  ]);
+  const selectTask = (select: typeof menu, task: string) => act(async () => {
+    select.value = task;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await selectTask(menu, 'package-fix-bug');
+  const task = host.querySelector('select[aria-label="AI task"]') as unknown as HTMLSelectElement;
+  assert.equal(task.value, 'package-fix-bug');
+  assert.equal(requests.length, 0);
+  const ask = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Ask')!;
+  await act(async () => ask.click());
+  assert.equal(requests[0].action, 'package-fix-bug');
+  assert.equal(requests[0].objectName, '"APP"."AI_PKG"');
+  assert.equal(requests[0].connectionId, 'test');
+  assert.ok(String(requests[0].source).includes(spec) && String(requests[0].source).includes(draft));
+  assert.match(host.textContent!, /Package review/);
+  await selectTask(task, 'chat');
+  await selectTask(menu, 'package-fix-bug');
+  assert.equal(task.value, 'package-fix-bug');
+  await selectTask(menu, 'package-validate-tests');
+  assert.equal(task.value, 'package-validate-tests');
+  assert.match(host.textContent!, /Package review/);
 });
 
 function setTextareaValue(ta: HTMLTextAreaElement, nextValue: string, caret = nextValue.length) {

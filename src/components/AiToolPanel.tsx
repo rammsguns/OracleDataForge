@@ -16,6 +16,7 @@ export default function AiToolPanel({ tab, children }: { tab: Tab; children: Rea
   const s = useStudio();
   const feature = AI_IDE_FEATURES.find(feature => feature.kind === tab.kind)!;
   const [capture, setCapture] = useState<Capture | null>(null);
+  const [taskSelection, setTaskSelection] = useState(0);
   const [open, setOpen] = useState(false);
   const readers = useRef(new Map<symbol, { label: string; read: () => AiViewEvidence; priority: number }>());
   const live = useRef({ s, tab, feature }); live.current = { s, tab, feature };
@@ -41,7 +42,11 @@ export default function AiToolPanel({ tab, children }: { tab: Tab; children: Rea
   const snapshotRef = useRef(takeSnapshot); snapshotRef.current = takeSnapshot;
   const bridge = useMemo<AiContextBridge>(() => ({
     register: (id, label, read, priority) => { readers.current.set(id, { label, read, priority }); return () => { readers.current.delete(id); }; },
-    open: (task, question) => { setCapture(snapshotRef.current(task, question)); setOpen(true); },
+    open: (task, question) => {
+      setCapture(snapshotRef.current(task, question));
+      setTaskSelection(selection => selection + 1);
+      setOpen(true);
+    },
   }), []);
   const ownedConnection = tab.kind === 'object' && tab.payload ? parseOwnedObject(tab.payload)?.connId : undefined;
   const target = s.connections.find(c => c.id === (capture?.connectionId || ownedConnection || tab.connectionId || s.activeConnId));
@@ -64,7 +69,7 @@ export default function AiToolPanel({ tab, children }: { tab: Tab; children: Rea
           <Btn className="ml-auto" title="Capture the current selection and loaded results; keeps the conversation" onClick={() => setCapture(takeSnapshot(capture.task, capture.question))}><RefreshCw size={12} />Use latest view</Btn>
           <button type="button" className="p-1 text-mute hover:text-ink" onClick={() => setOpen(false)} aria-label="Close tool AI"><X size={15} /></button>
         </div>
-        <div className="flex-1 min-h-0"><AiAssistant viewContext={capture.view} source={capture.source} objectName={capture.objectName} connectionId={capture.connectionId} initialDatabase={capture.database} initialAction={capture.task} initialQuestion={capture.question} /></div>
+        <div className="flex-1 min-h-0"><AiAssistant viewContext={capture.view} source={capture.source} objectName={capture.objectName} connectionId={capture.connectionId} initialDatabase={capture.database} initialAction={capture.task} initialQuestion={capture.question} taskSelection={taskSelection} /></div>
       </aside>}
     </div>
   </div></AiContext.Provider>;

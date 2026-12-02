@@ -1,6 +1,6 @@
 import { parseOwnedObject } from "../utils/ownedObject";
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, CircleAlert, Copy, Download, FileCode2, Hammer, Info, Lightbulb, Loader2, Package, PenLine, Play, RefreshCw, Search } from "lucide-react";
+import { Bot, CheckCircle2, CircleAlert, Copy, Download, FileCode2, Hammer, Info, Lightbulb, Loader2, Package, PenLine, Play, RefreshCw, Search } from "lucide-react";
 import { useStudio } from "../state/store";
 import { api, type ObjectSource, type PackagePeer } from "../utils/api";
 import CodeEditor, { type CodeEditorHandle } from "./CodeEditor";
@@ -11,6 +11,7 @@ import { Btn, Badge, Spinner, ToolbarSep, Modal } from "./ui";
 import PackageExport from "./PackageExport";
 import AiAssistant from "./AiAssistant";
 import { useAiContext } from "../state/aiContext";
+import { PACKAGE_AI_TASKS, type AiTask } from "../utils/ai";
 
 /** Oracle code types editable + compilable in place (BODY variants are reached via the SPEC/BODY toggle). */
 const EDITABLE = new Set(["PROCEDURE", "FUNCTION", "PACKAGE", "TRIGGER", "TYPE", "VIEW"]);
@@ -102,7 +103,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   const [saveConflict, setSaveConflict] = useState<string | null>(null);
   const [editorId] = useState(() => "editor_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2));
   const [loaded, setLoaded] = useState(false);
-  const [aiOpen, setAiOpen] = useState(false);
+  const [inlineAi, setInlineAi] = useState<{ task: AiTask; selection: number } | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
   const [propertiesLoading, setPropertiesLoading] = useState(false);
@@ -275,9 +276,15 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   const hasBody = src?.bodySource != null;
   const showingBody = hasParts && part === "body" && hasBody;
   const text = showingBody ? body : spec;
-  const askAi = useAiContext('object-editor', () => ({ connectionId: connId, objectName: [owner ?? src?.owner ?? conn?.user, object].filter(Boolean).map(name => `"${name!.replace(/"/g, '""')}"`).join('.'),
-    source: hasParts ? ['Specification (editor snapshot):', spec, 'Body (editor snapshot):', body].join('\n\n') : text,
+  const aiObjectName = [owner ?? src?.owner ?? conn?.user, object].filter(Boolean).map(name => `"${name!.replace(/"/g, '""')}"`).join('.');
+  const aiSource = hasParts ? ['Specification (editor snapshot):', spec, 'Body (editor snapshot):', body].join('\n\n') : text;
+  const askAi = useAiContext('object-editor', () => ({ connectionId: connId, objectName: aiObjectName,
+    source: aiSource,
     data: { object, type, activePart: part, dirty, compilation: panel, error: fetchErr ?? src?.error, note: 'Source includes unsaved editor changes.' } }));
+  const openPackageAi = (task: AiTask) => {
+    if (askAi) askAi(task);
+    else setInlineAi(current => ({ task, selection: (current?.selection ?? 0) + 1 }));
+  };
   // Oracle-maintained schemas (SYS, SYSTEM, XDB…) are viewers only: nothing else in the
   // tree distinguishes SYS.STANDARD from your own package, and recompiling a dictionary
   // object can leave the instance unusable. The backend refuses these too.
@@ -506,7 +513,21 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
           )}
         </div>
         <ToolbarSep />
-        <Btn variant="outline" onClick={() => askAi ? askAi('document') : setAiOpen(open => !open)}>AI · Explain / Document</Btn>
+        {type === "PACKAGE" ? (
+          <label className="inline-flex items-center gap-1.5 pl-2 rounded-md border border-bdr bg-panel text-accenthi">
+            <Bot size={15} aria-hidden="true" />
+            <select aria-label="AI package actions" className="bg-panel text-ink rounded-md py-1 pr-2 text-[12px] max-w-64" value="" disabled={!loaded}
+              onChange={event => {
+                const task = PACKAGE_AI_TASKS.find(item => item.id === event.target.value);
+                if (task) openPackageAi(task.id);
+              }}>
+              <option value="" disabled>AI package actions</option>
+              {PACKAGE_AI_TASKS.map(task => <option key={task.id} value={task.id}>{task.id === 'document' ? 'Explain / Document' : task.label}</option>)}
+            </select>
+          </label>
+        ) : (
+          <Btn variant="outline" onClick={() => askAi ? askAi('document') : setInlineAi(current => current ? null : { task: 'document', selection: 1 })}>AI · Explain / Document</Btn>
+        )}
         <FileCode2 size={16} className="text-accent" />
         <h2 className="font-mono font-semibold text-[14px]">{object}</h2>
         <Badge tone="accent">{effType ?? "…"}</Badge>
@@ -537,7 +558,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
         )}
       </div>
 
-      {aiOpen && <AiAssistant compact connectionId={connId} objectName={[owner ?? src?.owner ?? conn?.user, object].filter(Boolean).join(".")} source={hasParts ? ["Specification (editor snapshot):", spec, "Body (editor snapshot):", body].join("\n\n") : text} initialAction="document" />}
+      {inlineAi && <AiAssistant compact connectionId={connId} objectName={aiObjectName} source={aiSource} initialAction={inlineAi.task} taskSelection={inlineAi.selection} />}
       {/* editor */}
       {!loaded ? (
         <div className="p-4">
