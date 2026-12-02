@@ -25,6 +25,9 @@ import ExplainPlan from "./ExplainPlan";
 import { Btn, EmptyState, Spinner } from "./ui";
 import { download } from "../utils/sql";
 import { editableTableOf } from "../utils/resultTable";
+import { useFontSizePreference } from "../utils/useFontSizePreference";
+
+const DEFAULT_QUERY_RESULT_FONT_SIZE = 12;
 
 export default function SqlWorksheet() {
   const s = useStudio();
@@ -68,6 +71,7 @@ export default function SqlWorksheet() {
   const [expanded, setExpanded] = useState(false);
   const [editorPct, setEditorPct] = useState(46);
   const [view, setView] = useState<"results" | "plan" | "output">("results");
+  const [queryResultFontSize, setQueryResultFontSize] = useFontSizePreference("dataforge-query-result-font-size", DEFAULT_QUERY_RESULT_FONT_SIZE);
   const dragRef = useRef<HTMLDivElement>(null);
   const connectionInitialized = useRef(false);
   useEffect(() => {
@@ -212,8 +216,11 @@ export default function SqlWorksheet() {
         />
 
         {/* results area */}
-        <div className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col bg-panel">
-          <div className="flex items-center gap-0.5 border-b border-bdrsoft px-2 pt-1 shrink-0">
+        <div
+          className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col bg-panel"
+          style={{ "--app-font-scale": queryResultFontSize / DEFAULT_QUERY_RESULT_FONT_SIZE } as CSSProperties}
+        >
+          <div className="flex flex-wrap items-center gap-0.5 border-b border-bdrsoft px-2 pt-1 shrink-0">
             {(["results", "plan", "output"] as const).map((v) => (
               <button
                 key={v}
@@ -230,6 +237,9 @@ export default function SqlWorksheet() {
             <button type="button" className="ml-2 flex items-center gap-1 rounded px-2 py-1 text-[11px] hover:bg-panel3" onClick={() => setExpanded((v) => !v)} aria-label={expanded ? "Restore editor" : "Expand results"} title={expanded ? "Restore editor" : "Expand results"}>
               {expanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}<span className="hidden sm:inline">{expanded ? "Restore" : "Expand"}</span>
             </button>
+            {view === "results" && (
+              <FontSizeControl label="Query Result" value={queryResultFontSize} defaultSize={DEFAULT_QUERY_RESULT_FONT_SIZE} onChange={setQueryResultFontSize} />
+            )}
             {view === "results" && s.result && (
               <Btn
                 variant="outline"
@@ -275,7 +285,10 @@ export default function SqlWorksheet() {
             )}
           </div>
 
-          <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+          <div
+            className="flex-1 min-h-0 min-w-0 overflow-hidden"
+            style={view === "results" ? undefined : { "--app-font-scale": 1 } as CSSProperties}
+          >
             {s.running ? (
               <div className="h-full flex items-center justify-center">
                 <Spinner label="Executing statement…" />
