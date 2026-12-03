@@ -1,10 +1,11 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, type Ref, useEffect, useRef } from "react";
 import { useTabActive } from "../state/tabActivity";
 import { Loader2, X } from "lucide-react";
 import type { MenuItem } from "../types";
 
 type BtnBaseProps = {
   children: ReactNode;
+  ref?: Ref<HTMLButtonElement>;
   onClick?: () => void;
   disabled?: boolean;
   autoFocus?: boolean;
@@ -23,6 +24,7 @@ type BtnProps =
 
 export function Btn({
   children,
+  ref,
   onClick,
   variant = "ghost",
   title,
@@ -47,6 +49,7 @@ export function Btn({
   };
   return (
     <button
+      ref={ref}
       type="button"
       className={`${variant === "toolbar" ? toolbarBase : `${base} ${styles[variant]}`} ${className}`}
       onClick={onClick}

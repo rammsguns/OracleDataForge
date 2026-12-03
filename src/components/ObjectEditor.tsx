@@ -1,6 +1,6 @@
 import { parseOwnedObject } from "../utils/ownedObject";
 import { useEffect, useRef, useState } from "react";
-import { Bot, CheckCircle2, CircleAlert, Copy, Download, FileCode2, Hammer, Info, Lightbulb, Loader2, Package, PenLine, Play, RefreshCw, Search } from "lucide-react";
+import { Bot, CheckCircle2, CircleAlert, Copy, Download, FileCode2, GitCompareArrows, Hammer, Info, Lightbulb, Loader2, Package, PenLine, Play, RefreshCw, Search } from "lucide-react";
 import { useStudio } from "../state/store";
 import { api, type ObjectSource, type PackagePeer } from "../utils/api";
 import CodeEditor, { type CodeEditorHandle } from "./CodeEditor";
@@ -9,6 +9,7 @@ import { editKey, getEdits, setEdits } from "../utils/editBuffers";
 import { hintForError } from "../utils/plsqlHints";
 import { Btn, Badge, Spinner, ToolbarSep, Modal } from "./ui";
 import PackageExport from "./PackageExport";
+import VersionHistory from "./VersionHistory";
 import AiAssistant from "./AiAssistant";
 import { useAiContext } from "../state/aiContext";
 import { PACKAGE_AI_TASKS, type AiTask } from "../utils/ai";
@@ -105,6 +106,8 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   const [loaded, setLoaded] = useState(false);
   const [inlineAi, setInlineAi] = useState<{ task: AiTask; selection: number } | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [historyPart, setHistoryPart] = useState<"spec" | "body" | null>(null);
+  const compareButton = useRef<HTMLButtonElement>(null);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
   const [propertiesLoading, setPropertiesLoading] = useState(false);
   const [propertiesError, setPropertiesError] = useState<string | null>(null);
@@ -275,6 +278,8 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   const hasParts = type === "PACKAGE" || type === "TYPE";
   const hasBody = src?.bodySource != null;
   const showingBody = hasParts && part === "body" && hasBody;
+  const historyOwner = owner ?? src?.owner;
+  const canMatchHistory = !historyOwner || historyOwner === conn?.user || historyOwner === conn?.user?.toUpperCase();
   const text = showingBody ? body : spec;
   const aiObjectName = [owner ?? src?.owner ?? conn?.user, object].filter(Boolean).map(name => `"${name!.replace(/"/g, '""')}"`).join('.');
   const aiSource = hasParts ? ['Specification (editor snapshot):', spec, 'Body (editor snapshot):', body].join('\n\n') : text;
@@ -289,7 +294,8 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   // tree distinguishes SYS.STANDARD from your own package, and recompiling a dictionary
   // object can leave the instance unusable. The backend refuses these too.
   const systemObject = src?.systemObject === true;
-  const canWrite = !owner && !src?.owner && (s.accessRole === "Administrator" || s.accessRole === "Developer");
+  const fullAccess = s.accessRole === "Administrator" || s.accessRole === "Developer";
+  const canWrite = !owner && !src?.owner && fullAccess;
   const editable = canWrite && !conn?.readOnly && !!type && EDITABLE.has(type) && !systemObject;
   const effType = type ? (showingBody ? `${type} BODY` : type) : null;
 
@@ -460,6 +466,9 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
           <ToolbarSep />
           {type === "PACKAGE" && loaded && (
             <>
+              {fullAccess && <Btn variant="toolbar" ref={compareButton} onClick={() => setHistoryPart(showingBody ? "body" : "spec")} title="Compare Versions">
+                <GitCompareArrows size={15} aria-hidden="true" />
+              </Btn>}
               <Btn variant="toolbar" onClick={() => setExportOpen(true)} title="Export package specification and body">
                 <Download size={15} /> Export
               </Btn>
@@ -697,6 +706,29 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
       )}
       {exportOpen && (
         <PackageExport object={object} spec={spec} body={hasBody ? body : null} dirty={dirty} onClose={() => setExportOpen(false)} />
+      )}
+      {fullAccess && historyPart && (
+        <Modal title={`Compare Versions — ${historyOwner ? `${historyOwner}.` : ""}${object}`} width={1280} onClose={() => {
+          setHistoryPart(null);
+          compareButton.current?.focus();
+        }}>
+          {canMatchHistory ? (
+            <div className="flex h-[min(66vh,740px)] min-w-0 flex-col">
+              <label className="flex shrink-0 items-center gap-2 px-3 text-[12px] text-soft">
+                Package component
+                <select data-dialog-autofocus className="rounded border border-bdr bg-panel px-2 py-1" value={historyPart} onChange={event => setHistoryPart(event.target.value === "body" ? "body" : "spec")}>
+                  <option value="spec">Specification</option>
+                  <option value="body" disabled={!hasBody}>Body</option>
+                </select>
+              </label>
+              <div className="min-h-0 flex-1">
+                <VersionHistory key={historyPart} target={{ connectionId: connId, name: object, type: historyPart === "body" ? "PACKAGE BODY" : "PACKAGE" }} />
+              </div>
+            </div>
+          ) : (
+            <p className="text-[12px] text-soft">Open this package from a connection for {historyOwner} to see its saved versions.</p>
+          )}
+        </Modal>
       )}
     </div>
   );

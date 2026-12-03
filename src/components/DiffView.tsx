@@ -2,21 +2,15 @@ import { useMemo } from "react";
 import { diffLines } from "../utils/lineDiff";
 
 /** Scrolling +/- line diff. Expects a flex-col parent that bounds its height. */
-export default function DiffView({ oldSrc, newSrc, tooBigNote }: { oldSrc: string; newSrc: string; tooBigNote?: string }) {
-  const diff = useMemo(() => diffLines(oldSrc, newSrc), [oldSrc, newSrc]);
-  if (!diff) {
-    return (
-      <p className="p-3 text-[11.5px] text-mute">
-        {tooBigNote ?? "Sources are too large to diff — showing them is still possible from the Source view."}
-      </p>
-    );
-  }
+export default function DiffView({ oldSrc, newSrc }: { oldSrc: string; newSrc: string }) {
+  const { lines: diff, groupedChanges } = useMemo(() => diffLines(oldSrc, newSrc), [oldSrc, newSrc]);
   const added = diff.filter((l) => l.kind === "add").length;
   const removed = diff.filter((l) => l.kind === "del").length;
   return (
     <div className="min-h-0 flex-1 overflow-auto font-mono text-[11.5px] leading-relaxed">
       <div className="px-3 py-1.5 text-[10.5px] text-mute font-sans sticky top-0 bg-panel2 border-b border-bdrsoft">
-        {added + removed === 0 ? "No line changes (whitespace only)" : `${added} added · ${removed} removed`}
+        {added + removed === 0 ? "No line changes" : `${added} added · ${removed} removed`}
+        {groupedChanges && " · Large sections without reliable line matches are shown as whole replacements."}
       </div>
       <pre className="p-0 m-0">
         {diff.map((l, i) => (
