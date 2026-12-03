@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleAlert, Pencil, RefreshCw, Table2, Upload } from "lucide-react";
 import { useStudio } from "../state/store";
 import { useAiContext } from "../state/aiContext";
-import { api, type LiveQueryResult } from "../utils/api";
+import { api, type LiveQueryResult, type ObjectProperties } from "../utils/api";
+import ObjectDetailsBar from "./ObjectDetailsBar";
 import ResultsGrid from "./ResultsGrid";
 import RowEditor from "./RowEditor";
 import { getDataPreview, setDataPreview, dataPreviewKey, getDataMode, setDataMode } from "../utils/dataBrowserCache";
@@ -34,6 +35,20 @@ export default function DataBrowser({ table }: { table: string }) {
   const [mode, setMode] = useState<"view" | "edit">(() => getDataMode(cacheKey));
   useEffect(() => setDataMode(cacheKey, mode), [cacheKey, mode]);
   const conn = s.connections.find((c) => c.id === s.activeConnId);
+  const metadataConnId = conn?.engine === "oracle" && conn.live && conn.status === "connected" && s.accessRole !== "Analyst"
+    ? conn.id
+    : undefined;
+  const [objectProperties, setObjectProperties] = useState<{ key: string; details: ObjectProperties } | null>(null);
+  useEffect(() => {
+    if (!metadataConnId) return;
+    let cancelled = false;
+    api.relationProperties(metadataConnId, table).then((details) => {
+      if (!cancelled) setObjectProperties(details ? { key: cacheKey, details } : null);
+    }).catch(() => {
+      if (!cancelled) setObjectProperties(null);
+    });
+    return () => { cancelled = true; };
+  }, [cacheKey, metadataConnId, table, reloads, s.schemaBump]);
   useAiContext('table-data', () => ({ objectName: `"${table.replace(/"/g, '""')}"`, data: { table, mode, rowLimit, columns: liveData?.columns, rowsLoaded: liveData?.rows.length, error: liveError, loading, note: 'Application row values and pending row edits are not attached.' } }));
   // rows are written one statement at a time, so the same roles that may run a write may edit
   const canEdit = (s.accessRole === "Administrator" || s.accessRole === "Developer") && conn?.engine === "oracle" && !conn.readOnly;
@@ -186,6 +201,7 @@ export default function DataBrowser({ table }: { table: string }) {
           )}
         </div>
       </div>
+      {metadataConnId && objectProperties?.key === cacheKey && <ObjectDetailsBar details={objectProperties.details} />}
       <div className="flex-1 min-h-0">
         {mode === "edit" ? (
           <RowEditor table={table} connId={conn.id} />

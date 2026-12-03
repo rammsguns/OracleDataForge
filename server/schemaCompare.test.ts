@@ -405,6 +405,31 @@ test("restricted object types retain properties without fabricated definitions",
   }
 });
 
+test("owned materialized view properties use the exact owner and preserve refresh availability", async () => {
+  const { ownedObjectSource } = await import("./ownedObjectSource.ts");
+  let lastRefreshDate: string | null | undefined = "2026-12-01 03:04:05";
+  const conn = { execute: async (sql: string, binds: Record<string, unknown>) => {
+    if (sql.includes("FROM all_objects")) {
+      return { rows: [{ OBJECT_TYPE: "MATERIALIZED VIEW", OWNER: "Mixed.Owner", STATUS: "VALID", OBJECT_ID: 42 }] };
+    }
+    if (sql.includes("FROM all_mviews")) {
+      assert.deepEqual(binds, { owner: "Mixed.Owner", name: "Mixed.View" });
+      assert.match(sql, /TO_CHAR\(last_refresh_date,/);
+      if (lastRefreshDate === undefined) return { rows: [] };
+      return { rows: [{ LAST_REFRESH_DATE: lastRefreshDate }] };
+    }
+    if (sql.includes("GET_DDL")) return { rows: [{ DDL: "CREATE MATERIALIZED VIEW ..." }] };
+    throw new Error(`Unexpected query: ${sql}`);
+  } } as unknown as oracledb.Connection;
+
+  const readView = () => ownedObjectSource(conn, "Mixed.Owner", "Mixed.View", "MATERIALIZED VIEW");
+  assert.equal((await readView()).properties?.[0].lastRefreshDate, lastRefreshDate);
+  lastRefreshDate = null;
+  assert.equal((await readView()).properties?.[0].lastRefreshDate, null);
+  lastRefreshDate = undefined;
+  assert.equal((await readView()).properties?.[0].lastRefreshDate, undefined);
+});
+
 test("logical sequence fallback preserves precision and identifies cache boundary semantics", async () => {
   const { visibleObjectDefinition } = await import("./objectDefinition.ts");
   const conn = { execute: async () => ({ rows: [{ MIN_VALUE: "1", MAX_VALUE: "9999999999999999999999999999", INCREMENT_BY: "1", CACHE_SIZE: "20", LAST_NUMBER: "900719925474099300", CYCLE_FLAG: "N", ORDER_FLAG: "N" }] }) } as unknown as oracledb.Connection;
@@ -448,5 +473,60 @@ test("catalog role retrieves package and type bodies when ALL_SOURCE exposes onl
     assert.match(result.source!, /CREATE OR REPLACE/);
     assert.match(result.bodySource!, new RegExp(`${type} BODY "CAPP"`));
     assert.equal(calls.filter(call => call.sql.includes("GET_DDL")).length, 1);
+  }
+});
+
+test("object details keep statistics, trigger state and compiler messages scoped to the resolved object", async () => {
+  const { withObjectDetails } = await import("./objectProperties.ts");
+  const calls: Record<string, unknown>[] = [];
+  const conn = { execute: async (sql: string, binds: Record<string, unknown>) => {
+    calls.push(binds);
+    if (sql.includes("FROM all_tables")) return { rows: [{ NUM_ROWS: 0, LAST_ANALYZED: "2026-12-01 13:00:00" }] };
+    if (sql.includes("FROM sys.dba_errors")) {
+      return { rows: [{ ERROR_COUNT: binds.kind === "PACKAGE BODY" ? 2 : 0, WARNING_COUNT: 1 }] };
+    }
+    if (sql.includes("FROM all_triggers")) {
+      return { rows: [{ STATUS: "DISABLED", TRIGGERING_EVENT: "INSERT OR UPDATE", TABLE_OWNER: "Source", TABLE_NAME: "Sales" }] };
+    }
+    throw new Error("Unexpected metadata query");
+  } } as unknown as oracledb.Connection;
+  const load = (type: string) => withObjectDetails(conn, "Mixed.Name", {
+    owner: "Mixed.Owner", type, status: "VALID", objectId: 7, created: null, lastDdlTime: null,
+  });
+
+  assert.deepEqual((await load("TABLE")).tableStatistics, { estimatedRows: 0, lastAnalyzed: "2026-12-01 13:00:00" });
+  assert.deepEqual((await load("PACKAGE")).compilerDiagnostics, { errors: 0, warnings: 1 });
+  assert.deepEqual((await load("PACKAGE BODY")).compilerDiagnostics, { errors: 2, warnings: 1 });
+  const trigger = await load("TRIGGER");
+  assert.equal(trigger.status, "VALID");
+  assert.deepEqual(trigger.triggerDetails, { state: "DISABLED", event: "INSERT OR UPDATE", target: "Source.Sales" });
+  assert.deepEqual(calls, [
+    { owner: "Mixed.Owner", name: "Mixed.Name" },
+    { owner: "Mixed.Owner", name: "Mixed.Name", kind: "PACKAGE" },
+    { owner: "Mixed.Owner", name: "Mixed.Name", kind: "PACKAGE BODY" },
+    { owner: "Mixed.Owner", name: "Mixed.Name" },
+  ]);
+});
+
+test("compiler diagnostics fall back to owner-scoped Oracle catalog views", async () => {
+  const { withObjectDetails } = await import("./objectProperties.ts");
+  const properties = { owner: "APP", type: "PACKAGE BODY", status: "INVALID", objectId: 7, created: null, lastDdlTime: null };
+  for (const readableView of ["dba_errors", "all_errors", "user_errors", undefined]) {
+    const queried: string[] = [];
+    const conn = { execute: async (sql: string, binds: Record<string, unknown>) => {
+      assert.deepEqual(binds, { owner: "APP", name: "PKG", kind: "PACKAGE BODY" });
+      const view = sql.match(/FROM sys\.(\w+)/)?.[1];
+      assert.ok(view);
+      queried.push(view);
+      if (view === "user_errors") assert.match(sql, /WHERE USER = :owner/);
+      if (view === readableView) return { rows: [{ ERROR_COUNT: 3, WARNING_COUNT: 0 }] };
+      // This connection could also read ALL_ERRORS, but it hides the foreign body.
+      if (view === "all_errors" && readableView === "dba_errors") return { rows: [{ ERROR_COUNT: 0, WARNING_COUNT: 0 }] };
+      throw new Error("ORA-00942: table or view does not exist");
+    } } as unknown as oracledb.Connection;
+    const result = await withObjectDetails(conn, "PKG", properties);
+    const fallbackOrder = ["dba_errors", "all_errors", "user_errors"];
+    assert.deepEqual(queried, fallbackOrder.slice(0, readableView ? fallbackOrder.indexOf(readableView) + 1 : undefined));
+    assert.deepEqual(result.compilerDiagnostics, readableView ? { errors: 3, warnings: 0 } : undefined);
   }
 });

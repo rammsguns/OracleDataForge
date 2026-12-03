@@ -54,6 +54,7 @@ import {
 import { tokenize } from "../utils/sql";
 import type { MenuItem } from "../types";
 import { Badge, Btn, ContextMenu, EmptyState, inputCls } from "./ui";
+import ObjectDetailsBar from "./ObjectDetailsBar";
 import {
   addConstraintDdl,
   cloneModel,
@@ -181,6 +182,7 @@ export default function TableDesigner({ table, tabId }: { table: string; tabId: 
       return;
     }
     let cancelled = false;
+    setRefMeta(null);
     if (!getTableBuffer(key)) setLoading(true);
     setLoadErr(null);
     api
@@ -227,9 +229,18 @@ export default function TableDesigner({ table, tabId }: { table: string; tabId: 
     setStatsLoading(true);
     api
       .tableStats(connId, table)
-      .then((st) => { if (!cancelled) setStats(st); })
-      .catch(() => { if (!cancelled) setStats(null); })
-      .finally(() => { if (!cancelled) setStatsLoading(false); });
+      .then(
+        (result) => {
+          if (cancelled) return;
+          setStats(result);
+          setStatsLoading(false);
+        },
+        () => {
+          if (cancelled) return;
+          setStats(null);
+          setStatsLoading(false);
+        },
+      );
     return () => { cancelled = true; };
   }, [view, stats, connId, table]);
 
@@ -421,13 +432,14 @@ export default function TableDesigner({ table, tabId }: { table: string; tabId: 
   const loadStats = async () => {
     if (!connId) return;
     setStatsLoading(true);
-    try {
-      setStats(await api.tableStats(connId, table));
-    } catch {
-      setStats(null);
-    } finally {
-      setStatsLoading(false);
+    const [statistics, metadata] = await Promise.allSettled([api.tableStats(connId, table), refreshMeta()]);
+    setStats(statistics.status === "fulfilled" ? statistics.value : null);
+    if (metadata.status === "rejected") {
+      setRefMeta((current) => current?.properties
+        ? { ...current, properties: { ...current.properties, tableStatistics: undefined } }
+        : current);
     }
+    setStatsLoading(false);
   };
 
   // DBMS_STATS action (gather/delete/lock/unlock) — confirm → run → reload stats
@@ -778,6 +790,8 @@ export default function TableDesigner({ table, tabId }: { table: string; tabId: 
           )}
         </div>
       </div>
+
+      {!isNew && refMeta?.properties && <ObjectDetailsBar details={refMeta.properties} />}
 
       {/* sub-tabs */}
       <div className="flex items-stretch gap-0.5 px-3 border-b border-bdrsoft shrink-0 bg-bg overflow-x-auto">

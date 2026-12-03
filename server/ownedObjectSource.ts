@@ -1,8 +1,9 @@
 import { visibleObjectDefinition, restrictedObjectDefinition } from "./objectDefinition.ts";
+import { mapObjectProperties, withObjectDetails, type ObjectProperties } from "./objectProperties.ts";
 import oracledb from "oracledb";
 interface ObjectSource {
   sourceNote?: string; owner?: string; name: string; type: string | null; source: string | null; bodySource?: string | null; error?: string;
-  properties?: { owner: string; type: string; status: string; objectId: number; created: string | null; lastDdlTime: string | null }[];
+  properties?: ObjectProperties[];
 }
 
 type Row = Record<string, unknown>;
@@ -24,10 +25,8 @@ export async function ownedObjectSource(conn: oracledb.Connection, owner: string
     FROM all_objects WHERE owner = :owner AND object_name = :name
       AND (object_type = :kind OR object_type = :bodykind) ORDER BY object_type`,
     { owner, name, kind: type, bodykind: type === "PACKAGE" || type === "TYPE" ? `${type} BODY` : type });
-  const result: ObjectSource = { owner, name, type, source: null, properties: properties.map(row => ({
-    owner: String(row.OWNER), type: String(row.OBJECT_TYPE), status: String(row.STATUS), objectId: Number(row.OBJECT_ID),
-    created: row.CREATED == null ? null : String(row.CREATED), lastDdlTime: row.LAST_DDL_TIME == null ? null : String(row.LAST_DDL_TIME),
-  })) };
+  const objectProperties = await Promise.all(properties.map((row) => withObjectDetails(conn, name, mapObjectProperties(row))));
+  const result: ObjectSource = { owner, name, type, source: null, properties: objectProperties };
   if (!properties.some(row => row.OBJECT_TYPE === type)) return { ...result, error: `${owner}.${name} (${type}) is not visible to this connection.` };
   const restricted = (error: unknown) => /ORA-(31603|01031|00942|31600|31604)/.test((error as Error).message);
   try {

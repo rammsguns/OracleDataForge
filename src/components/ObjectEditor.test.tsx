@@ -62,7 +62,18 @@ test('package presence names viewers/editors; blocked saves retain edits and ori
 
 test('owned objects use the selected owner and connection in the read-only object editor', async t => {
   const { ownedObjectPayload } = await import('../utils/ownedObject');
-  const source = t.mock.method(api, 'source', async () => ({ name: 'PKG', type: 'PACKAGE', source: 'CREATE OR REPLACE PACKAGE PKG AS END;', bodySource: 'CREATE OR REPLACE PACKAGE BODY PKG AS END;' }));
+  let bodyModified = '2026-11-20 13:00:00';
+  let bodyErrors = 2;
+  const source = t.mock.method(api, 'source', async () => ({
+    name: 'PKG',
+    type: 'PACKAGE',
+    source: 'CREATE OR REPLACE PACKAGE PKG AS END;',
+    bodySource: 'CREATE OR REPLACE PACKAGE BODY PKG AS END;',
+    properties: [
+      { owner: 'Mixed.Owner', type: 'PACKAGE', objectId: 1, status: 'VALID', created: '2026-11-01 11:00:00', lastDdlTime: '2026-11-10 12:00:00', compilerDiagnostics: { errors: 0, warnings: 1 } },
+      { owner: 'Mixed.Owner', type: 'PACKAGE BODY', objectId: 2, status: 'INVALID', created: '2026-11-02 11:00:00', lastDdlTime: bodyModified, compilerDiagnostics: { errors: bodyErrors, warnings: 0 } },
+    ],
+  }));
   const presence = t.mock.method(api, 'packagePresence', async () => ({ peers: [] }));
   const history = t.mock.method(api, 'versionsOf', async () => { throw new Error('Foreign history must not be loaded by unqualified name'); });
   const studio = { activeConnId: 'different', accessRole: 'Developer', connections: [{ id: 'other', live: true, user: 'APP' }], setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
@@ -75,13 +86,50 @@ test('owned objects use the selected owner and connection in the read-only objec
   assert.equal(host.querySelector('textarea')!.readOnly, true);
   assert.equal(host.querySelector('button[title^="Save & compile"]'), null);
   assert.equal(presence.mock.callCount(), 0);
+  const details = () => host.querySelector('[aria-label="Object details"]')!.textContent!;
+  assert.match(details(), /StatusVALID.*OwnerMixed\.Owner.*Created2026-11-01 11:00:00 AM.*Last modified \(DDL\)2026-11-10 12:00:00 PM/);
+  assert.doesNotMatch(details(), /Last refresh/);
+  assert.match(details(), /Compiler errors0.*Compiler warnings1/);
+  assert.equal(source.mock.callCount(), 1);
   const body = [...host.querySelectorAll('button')].find(button => button.getAttribute('title') === 'Body');
   assert.ok(body);
   await act(async () => body.click());
   assert.match(host.querySelector('textarea')!.value, /PACKAGE BODY PKG/);
+  assert.match(details(), /StatusINVALID.*Created2026-11-02 11:00:00 AM.*2026-11-20 1:00:00 PM/);
+  assert.doesNotMatch(details(), /2026-11-10/);
+  assert.match(details(), /Compiler errors2.*Compiler warnings0/);
+  bodyModified = '2026-11-21 14:00:00';
+  bodyErrors = 0;
+  await act(async () => host.querySelector('button[title="Refresh source from the database"]')!.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
+  assert.match(details(), /2026-11-21 2:00:00 PM.*Compiler errors0/);
   await act(async () => host.querySelector('button[aria-label="Compare Versions"]')!.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
   assert.match(host.querySelector('[role="dialog"]')!.textContent!, /connection for Mixed\.Owner/);
   assert.equal(history.mock.callCount(), 0);
+});
+
+test('materialized view details show the last refresh separately from the last DDL change', async t => {
+  const object = 'SALES_SUMMARY';
+  let lastRefreshDate: string | null = null;
+  t.mock.method(api, 'source', async () => ({
+    name: object, type: 'MATERIALIZED VIEW', source: 'CREATE MATERIALIZED VIEW SALES_SUMMARY AS SELECT 1 FROM dual;',
+    properties: [{
+      owner: 'APP', type: 'MATERIALIZED VIEW', status: 'VALID', objectId: 20,
+      created: '2026-11-01 01:00:00', lastDdlTime: '2026-11-02 02:00:00', lastRefreshDate,
+    }],
+  }));
+  const studio = { activeConnId: 'oracle', accessRole: 'Viewer', connections: [{ id: 'oracle', live: true }], setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div'); browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  await act(async () => root.render(<StudioSnapshot value={studio}><ObjectEditor object={object} tabId="materialized-view" /></StudioSnapshot>));
+
+  const details = host.querySelector('[aria-label="Object details"]')!;
+  assert.match(details.textContent!, /Last refreshNot yet populated/);
+  lastRefreshDate = '2026-12-01 03:04:05';
+  await act(async () => host.querySelector('button[title="Refresh source from the database"]')!.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
+  assert.match(details.textContent!, /Last modified \(DDL\)2026-11-02 2:00:00 AM.*Last refresh2026-12-01 3:04:05 AM/);
+  await act(async () => host.querySelector('button[title="View object properties"]')!.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
+  assert.match(host.querySelector('[role="dialog"]')!.textContent!, /Last refresh2026-12-01 3:04:05 AM/);
 });
 
 test('the package compare icon opens saved versions for the current component and preserves the editor draft', async t => {
@@ -312,3 +360,89 @@ for (const objType of ['FUNCTION', 'PROCEDURE', 'TRIGGER'] as const) {
     assert.equal(ta.value, afterEnter);
   });
 }
+
+test('table statistics preserve a zero estimate and trigger state is shown separately from validity', async t => {
+  const { default: ObjectDetailsBar } = await import('./ObjectDetailsBar');
+  const host = browser.document.createElement('div');
+  browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  const base = { owner: 'APP', status: 'VALID', objectId: 12, created: null, lastDdlTime: null };
+  await act(async () => root.render(<ObjectDetailsBar details={{
+    ...base, type: 'TABLE', tableStatistics: { estimatedRows: 0, lastAnalyzed: '2026-12-01 13:00:00' },
+  }} />));
+  assert.match(host.textContent!, /Estimated row count0.*Last analyzed2026-12-01 1:00:00 PM/);
+
+  await act(async () => root.render(<ObjectDetailsBar details={{
+    ...base, type: 'TRIGGER', triggerDetails: { state: 'DISABLED', event: 'INSERT OR UPDATE', target: 'APP.SALES' },
+  }} />));
+  assert.match(host.textContent!, /StatusVALID.*Trigger stateDISABLED.*Firing eventINSERT OR UPDATE.*Trigger targetAPP.SALES/);
+  assert.doesNotMatch(host.textContent!, /Estimated row count/);
+});
+
+test('the Data Browser stops requesting and showing metadata on disconnect', async t => {
+  const { default: DataBrowser } = await import('./DataBrowser');
+  t.mock.method(api, 'query', async () => ({ columns: [], rows: [] }));
+  const properties = t.mock.method(api, 'relationProperties', async () => ({
+    owner: 'APP', type: 'TABLE', status: 'VALID', objectId: 12, created: null, lastDdlTime: null,
+  }));
+  const connection = { id: 'browser-details', engine: 'oracle', live: true, status: 'connected' };
+  const studio = { activeConnId: connection.id, accessRole: 'Viewer', connections: [connection], schemaBump: 0 } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div'); browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  const render = async (value: typeof studio) => act(async () =>
+    root.render(<StudioSnapshot value={value}><DataBrowser table="DETAILS_TABLE" /></StudioSnapshot>));
+
+  await render(studio);
+  assert.equal(properties.mock.callCount(), 1);
+  assert.ok(host.querySelector('[aria-label="Object details"]'));
+  await render({ ...studio, connections: [{ ...studio.connections[0], status: 'idle' }], schemaBump: 1 });
+  assert.equal(properties.mock.callCount(), 1);
+  assert.equal(host.querySelector('[aria-label="Object details"]'), null);
+});
+
+test('the Table Designer refreshes the object bar after deleting optimizer statistics', async t => {
+  const { default: TableDesigner } = await import('./TableDesigner');
+  const table = 'DESIGNER_DETAILS';
+  let estimatedRows: number | null = 17;
+  let lastAnalyzed: string | null = '2026-12-01 13:00:00';
+  t.mock.method(api, 'tableMeta', async () => ({
+    name: table, engine: 'oracle', exists: true, columns: [], primaryKey: null, tableComment: null, indexes: [], constraints: [],
+    properties: { owner: 'APP', type: 'TABLE', status: 'VALID', objectId: 12, created: null, lastDdlTime: null,
+      tableStatistics: { estimatedRows, lastAnalyzed } },
+  }));
+  t.mock.method(api, 'tableStats', async () => ({
+    table: { numRows: estimatedRows, blocks: null, avgRowLen: null, lastAnalyzed, stale: false, locked: false },
+    columns: [], indexes: [],
+  }));
+  const action = t.mock.method(api, 'tableStatsAction', async () => {
+    estimatedRows = null;
+    lastAnalyzed = null;
+  });
+  let confirm: (() => void | Promise<void>) | undefined;
+  const connection = { id: 'designer-details', engine: 'oracle', live: true, status: 'connected' };
+  const studio = {
+    activeConnId: connection.id, connections: [connection], accessRole: 'Developer',
+    askConfirm: ({ onConfirm }: { onConfirm: typeof confirm }) => { confirm = onConfirm; },
+    setTabDirty: () => {}, bumpSchema: () => {}, toast: () => {},
+  } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div'); browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  await act(async () => root.render(<StudioSnapshot value={studio}><TableDesigner table={table} tabId="designer-details" /></StudioSnapshot>));
+
+  const details = () => host.querySelector('[aria-label="Object details"]')!.textContent!;
+  assert.match(details(), /Estimated row count17.*Last analyzed2026-12-01 1:00:00 PM/);
+  const stats = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Statistics');
+  assert.ok(stats);
+  await act(async () => stats.click());
+  const remove = [...host.querySelectorAll('button')].find(button => button.title === 'Delete statistics');
+  assert.ok(remove);
+  assert.equal(remove.disabled, false);
+  await act(async () => remove.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
+  assert.ok(confirm);
+  await act(async () => { await confirm!(); });
+  assert.equal(action.mock.callCount(), 1);
+  assert.match(details(), /Estimated row countNo statistics.*Last analyzedNo statistics/);
+});
