@@ -28,8 +28,8 @@ function setup(t: TestContext) {
   const host = browser.document.createElement("div"); browser.document.body.append(host);
   const root = createRoot(host as unknown as HTMLElement);
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
-  const change = async (label: string, value: string, select = false) => {
-    const control = host.querySelector(`[aria-label="${label}"]`)!;
+  const change = async (label: string, value: string, select = false, scope = host) => {
+    const control = scope.querySelector(`[aria-label="${label}"]`)!;
     assert.ok(control, label);
     await act(async () => {
       const prototype = select ? browser.HTMLSelectElement.prototype : control.tagName === "TEXTAREA" ? browser.HTMLTextAreaElement.prototype : browser.HTMLInputElement.prototype;
@@ -113,7 +113,52 @@ test("package tests default to 5,000 cursor rows and can display the last page o
   assert.ok(run.mock.calls[1].arguments[1].block);
   assert.ok(host.textContent!.includes(`${(100_000).toLocaleString()} rows loaded · row limit reached`));
   await change("Page for RETURN", "399", true);
-  assert.equal(host.querySelector("tbody tr:last-child td")?.textContent, "100000");
+  assert.equal(host.querySelector("tbody tr:last-child td:nth-child(2)")?.textContent, "100000");
   assert.equal(host.querySelectorAll("tbody tr").length, 250);
   assert.equal(run.mock.callCount(), 2);
+});
+
+test("package cursor controls sort, filter, inspect and copy loaded rows independently", async t => {
+  const { host, root, change } = setup(t);
+  const member = members[2];
+  t.mock.method(api, "routine", async () => ({ name: "ORDER_OUTPUT_PKG", type: "PACKAGE", members: [member] } as RoutineMeta));
+  const run = t.mock.method(api, "routineRun", async (): Promise<RoutineRunResult> => ({
+    ok: true, member: member.name, source: "form", durationMs: 1,
+    outParams: [], dbmsOutput: [], error: null, block: "BEGIN NULL; END;",
+    cursors: [
+      { name: "P_ORDERS", columns: ["TOTAL", "CUSTOMER"], rows: [[10, "Alice"], [2.34567, "Alice"], [4, "Bob"], [null, "Alice"]], truncated: false },
+      { name: "P_ARCHIVED", columns: ["CUSTOMER"], rows: [["Carol"]], truncated: false },
+    ],
+  }));
+  const copy = t.mock.method(browser.navigator.clipboard, "writeText", async (_text: string) => {});
+  const state = { activeConnId: "cursor-grid-test", connections: [{ id: "cursor-grid-test", name: "DEV", live: true, readOnly: false }], toast: () => {}, askConfirm: () => {} } as unknown as ReturnType<typeof useStudio>;
+  await act(async () => root.render(<StudioSnapshot value={state}><RoutineRunner routine="ORDER_OUTPUT_PKG" /></StudioSnapshot>));
+  await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Run test")!.click());
+
+  const orders = host.querySelector('[aria-label="Cursor P_ORDERS"]') as typeof host;
+  const archived = host.querySelector('[aria-label="Cursor P_ARCHIVED"]')!;
+  const click = (selector: string) => act(async () => (orders.querySelector(selector) as typeof host).click());
+  const totals = () => [...orders.querySelectorAll("tbody td:nth-child(2)")].map(cell => cell.textContent);
+
+  await click('[aria-label="Sort by TOTAL"]');
+  assert.deepEqual(totals(), ["2.34567", "4", "10", "(null)"]);
+  await click('[aria-label="Sort by TOTAL"]');
+  assert.deepEqual(totals(), ["10", "4", "2.34567", "(null)"]);
+  await change("Filter result rows", "ALI", false, orders);
+  assert.deepEqual(totals(), ["10", "2.34567", "(null)"]);
+  assert.ok(orders.textContent!.includes("3 rows (filtered from 4)"));
+  assert.equal(archived.querySelector("tbody td:nth-child(2)")?.textContent, "Carol");
+
+  await click('[title="Show / hide columns"]');
+  await act(async () => [...orders.querySelectorAll("label")].find(label => label.textContent?.trim() === "CUSTOMER")!.click());
+  assert.equal(orders.querySelector('[aria-label="Sort by CUSTOMER"]'), null);
+  await click('[aria-label="View details for row 1"]');
+  assert.match(host.querySelector('[role="dialog"]')!.textContent!, /Alice/);
+  await click('[title="Copy all filtered result rows as JSON"]');
+  assert.deepEqual(JSON.parse(copy.mock.calls[0].arguments[0]), [
+    { TOTAL: 10, CUSTOMER: "Alice" },
+    { TOTAL: 2.34567, CUSTOMER: "Alice" },
+    { TOTAL: null, CUSTOMER: "Alice" },
+  ]);
+  assert.equal(run.mock.callCount(), 1);
 });

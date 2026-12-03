@@ -20,11 +20,11 @@ import {
   ConfirmRequiredError,
   type RoutineMeta,
   type RoutineParam,
-  type RoutineCursor,
   type RoutineRunResult,
 } from "../utils/api";
 import RoutineNavigator, { routineMemberKey } from "./RoutineNavigator";
 import CodeEditor from "./CodeEditor";
+import ResultsGrid from "./ResultsGrid";
 import { Badge, Btn, EmptyState, Spinner, inputCls } from "./ui";
 import { generateRoutineBlock } from "../utils/plsqlBlock";
 import { download } from "../utils/sql";
@@ -34,7 +34,6 @@ import { ROUTINE_CURSOR_DEFAULT_ROWS, ROUTINE_CURSOR_MAX_ROWS } from "../utils/r
 
 const memberKeyOf = routineMemberKey;
 const CURSOR_ROW_LIMIT_OPTIONS = [ROUTINE_CURSOR_DEFAULT_ROWS, 10_000, 25_000, 50_000, ROUTINE_CURSOR_MAX_ROWS];
-const CURSOR_PAGE_SIZE = 250;
 
 /** Examples are placeholders; inputs always start editable. */
 const freshArg = (): ArgState => ({ value: "", isNull: false, useDefault: false });
@@ -47,64 +46,6 @@ const PLACEHOLDER: Record<string, string> = {
 };
 
 const isInput = (p: RoutineParam) => p.direction !== "OUT";
-
-function CursorGrid({ name, columns, rows, truncated }: RoutineCursor) {
-  const [page, setPage] = useState(0);
-  const gridRef = useRef<HTMLDivElement>(null);
-  const pageCount = Math.ceil(rows.length / CURSOR_PAGE_SIZE);
-  const first = page * CURSOR_PAGE_SIZE;
-  const end = Math.min(first + CURSOR_PAGE_SIZE, rows.length);
-
-  return (
-    <div>
-      <div className="flex flex-wrap items-center gap-2 mb-1 text-[11px] font-semibold text-soft">
-        <span className="font-mono">{name}</span>
-        <span className="text-mute font-normal">
-          {rows.length.toLocaleString()} row{rows.length === 1 ? "" : "s"} loaded
-          {truncated && <span className="text-warn"> · row limit reached</span>}
-        </span>
-      </div>
-      <div ref={gridRef} className="max-h-56 overflow-auto border border-bdrsoft rounded">
-        <table className="w-full text-[11.5px] font-mono">
-          <thead className="sticky top-0 bg-panel2">
-            <tr>
-              {columns.map((c) => (
-                <th key={c} className="text-left px-2 py-1 font-semibold text-soft border-b border-bdrsoft whitespace-nowrap">{c}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.slice(first, end).map((r, i) => (
-              <tr key={first + i} className="odd:bg-panel even:bg-panel2/40">
-                {r.map((v, j) => (
-                  <td key={j} className="px-2 py-0.5 border-b border-bdrsoft/60 whitespace-nowrap max-w-[22rem] overflow-hidden text-ellipsis">
-                    {v === null ? <span className="text-mute italic">NULL</span> : String(v)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {pageCount > 1 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 mt-1 text-[11px] text-mute">
-          <span>Rows {(first + 1).toLocaleString()}–{end.toLocaleString()} of {rows.length.toLocaleString()}</span>
-          <select
-            aria-label={`Page for ${name}`}
-            className={`${inputCls} !w-auto`}
-            value={page}
-            onChange={e => {
-              setPage(Number(e.target.value));
-              if (gridRef.current) gridRef.current.scrollTop = 0;
-            }}
-          >
-            {Array.from({ length: pageCount }, (_, i) => <option key={i} value={i}>Page {i + 1} of {pageCount}</option>)}
-          </select>
-        </div>
-      )}
-    </div>
-  );
-}
 
 function LiveRoutineRunner({ connId, routine }: { connId: string; routine: string }) {
   const s = useStudio();
@@ -640,7 +581,17 @@ function LiveRoutineRunner({ connId, routine }: { connId: string; routine: strin
                 </table>
               )}
               {result.cursors.map((cur) => (
-                <CursorGrid key={cur.name} {...cur} />
+                <section key={cur.name} aria-label={`Cursor ${cur.name}`} className="min-w-0 rounded border border-bdrsoft">
+                  <h3 className="border-b border-bdrsoft px-2.5 py-1.5 text-[11px] font-semibold font-mono text-soft">{cur.name}</h3>
+                  <ResultsGrid
+                    columns={cur.columns}
+                    rows={cur.rows}
+                    truncated={cur.truncated}
+                    cursorName={cur.name}
+                    exportName={`${meta.name.toLowerCase()}-${cur.name.toLowerCase()}`}
+                    dense
+                  />
+                </section>
               ))}
               {result.dbmsOutput.length > 0 && (
                 <div>

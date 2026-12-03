@@ -34,6 +34,7 @@ export default function ResultsGrid({
   exportTable,
   truncated,
   paginate = true,
+  cursorName,
 }: {
   columns: string[];
   rows: CellValue[][];
@@ -44,6 +45,7 @@ export default function ResultsGrid({
   truncated?: boolean;
   /** Describe results show the complete column list in one scrollable view. */
   paginate?: boolean;
+  cursorName?: string;
 }) {
   const studio = useStudio();
   const [insertOpen, setInsertOpen] = useState(false);
@@ -61,7 +63,7 @@ export default function ResultsGrid({
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
   const [filter, setFilter] = useState("");
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(100);
+  const [pageSize, setPageSize] = useState(cursorName ? 250 : 100);
   const [hidden, setHidden] = useState<Set<number>>(new Set());
   const [colsOpen, setColsOpen] = useState(false);
   /** full value of a clipped cell, opened from the grid */
@@ -70,19 +72,24 @@ export default function ResultsGrid({
 
   const filtered = useMemo(() => {
     const f = filter.trim().toLowerCase();
-    let out = f ? rows.filter((r) => r.some((c) => c !== null && String(c).toLowerCase().includes(f))) : rows.slice();
-    if (sort) {
-      out.sort((a, b) => {
-        const av = a[sort.col];
-        const bv = b[sort.col];
-        if (av === null) return 1;
-        if (bv === null) return -1;
-        if (typeof av === "number" && typeof bv === "number") return (av - bv) * sort.dir;
-        return String(av).localeCompare(String(bv)) * sort.dir;
-      });
-    }
+    const matches = f ? rows.filter((r) => r.some((c) => c !== null && String(c).toLowerCase().includes(f))) : rows;
+    if (!sort) return matches;
+    const out = f ? matches : matches.slice();
+    out.sort((a, b) => {
+      const av = a[sort.col];
+      const bv = b[sort.col];
+      if (av === bv) return 0;
+      if (av === null) return 1;
+      if (bv === null) return -1;
+      if (typeof av === "number" && typeof bv === "number") return (av - bv) * sort.dir;
+      return String(av).localeCompare(String(bv)) * sort.dir;
+    });
     return out;
   }, [rows, filter, sort]);
+
+  useEffect(() => {
+    if (gridRef.current) gridRef.current.scrollTop = 0;
+  }, [page, pageSize, sort, filter, rows]);
 
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const pageRows = paginate ? filtered.slice(page * pageSize, page * pageSize + pageSize) : filtered;
@@ -92,10 +99,15 @@ export default function ResultsGrid({
   const columnStyle = (i: number) => pinned.has(i) ? { position: "sticky" as const, left: 48 + visCols.slice(0, visCols.findIndex((c) => c.i === i)).reduce((n, c) => n + columnWidth(c.i), 0), zIndex: 2 } : {};
 
 
+  const numberText = (value: number) => {
+    if (cursorName) return String(value);
+    return Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
   const fmt = (v: CellValue) => {
     if (v === null) return <span className="text-mute italic">(null)</span>;
     if (typeof v === "number")
-      return <span className="tabular-nums">{Number.isInteger(v) ? v.toLocaleString() : v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>;
+      return <span className="tabular-nums">{numberText(v)}</span>;
     return v;
   };
 
@@ -112,9 +124,7 @@ export default function ResultsGrid({
       let width = context.measureText(columns[i]).width + 76;
       for (const row of rows) {
         const value = row[i];
-        const text = value === null ? "(null)" : typeof value === "number"
-          ? (Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
-          : String(value);
+        const text = value === null ? "(null)" : typeof value === "number" ? numberText(value) : String(value);
         width = Math.max(width, context.measureText(text).width + 52);
       }
       fitted[i] = Math.max(90, Math.ceil(width));
@@ -124,7 +134,7 @@ export default function ResultsGrid({
 
 
   return (
-    <div className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
+    <div className={`flex flex-col min-h-0 min-w-0 ${cursorName ? "" : "h-full overflow-hidden"}`}>
       {/* toolbar */}
       <div className="flex items-center gap-2 px-2 py-1.5 border-b border-bdrsoft shrink-0 flex-wrap">
         <div className="relative">
@@ -137,11 +147,12 @@ export default function ResultsGrid({
             }}
             placeholder="Filter rows…"
             aria-label="Filter result rows"
+            title={cursorName ? "Search across all loaded cursor rows and columns" : undefined}
             className="h-6.5 w-44 pl-7 pr-2 rounded bg-panel2 border border-bdr text-[11.5px] placeholder:text-mute focus:border-accent focus:outline-none"
           />
         </div>
         <div className="relative">
-          <Btn variant="outline" onClick={() => setColsOpen((v) => !v)} title="Show / hide columns">
+          <Btn variant="outline" onClick={() => setColsOpen((v) => !v)} title="Show / hide columns" aria-expanded={colsOpen}>
             <Columns3 size={12} />
             Columns
           </Btn>
@@ -198,7 +209,7 @@ export default function ResultsGrid({
       </div>
 
       {/* grid */}
-      <div ref={gridRef} className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 min-w-0" onClick={() => colsOpen && setColsOpen(false)}>
+      <div ref={gridRef} className={`flex-1 overflow-y-auto overflow-x-hidden min-h-0 min-w-0 ${cursorName ? "max-h-56" : ""}`} onClick={() => colsOpen && setColsOpen(false)}>
         <table className="border-separate border-spacing-0 table-fixed text-[12px] font-mono" style={{ width: 48 + visCols.reduce((n, c) => n + columnWidth(c.i), 0) }}>
           <colgroup><col style={{ width: 48 }} />{visCols.map(({ i }) => <col key={i} style={{ width: columnWidth(i) }} />)}</colgroup>
           <thead className="sticky top-0 z-10">
@@ -209,13 +220,16 @@ export default function ResultsGrid({
                   key={i}
                   style={columnStyle(i)}
                   className="bg-panel3 border-b border-r border-bdrsoft px-2.5 py-1.5 text-left text-[11px] font-bold text-soft cursor-pointer hover:text-ink select-none whitespace-nowrap"
-                  onClick={() => setSort((s) => (s?.col === i ? (s.dir === 1 ? { col: i, dir: -1 } : null) : { col: i, dir: 1 }))}
+                  onClick={() => {
+                    setSort((s) => s?.col === i ? (s.dir === 1 ? { col: i, dir: -1 } : null) : { col: i, dir: 1 });
+                    setPage(0);
+                  }}
                   title={`Sort by ${name}`}
                   aria-sort={sort?.col === i ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
                 >
                   <div className="relative flex items-center gap-1">
                     <button type="button" title={pinned.has(i) ? `Unpin ${name}` : `Pin ${name}`} aria-label={pinned.has(i) ? `Unpin ${name}` : `Pin ${name}`} aria-pressed={pinned.has(i)} onClick={(e) => { e.stopPropagation(); setPinned((prev) => { const next = new Set(prev); if (next.has(i)) next.delete(i); else next.add(i); return next; }); }} className={pinned.has(i) ? "text-accent shrink-0" : "text-mute shrink-0"}><Pin size={11} /></button>
-                    <span className="truncate" title={name}>{name}</span>
+                    <button type="button" className="min-w-0 truncate text-left" title={name} aria-label={`Sort by ${name}`}>{name}</button>
                     <div role="separator" aria-orientation="vertical" aria-label={`Resize ${name}`} title="Drag to resize; double-click or press Enter to fit contents" tabIndex={0} onDoubleClick={(e) => { e.stopPropagation(); fitColumns([i]); }} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); fitColumns([i]); } if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setWidths((prev) => ({ ...prev, [i]: Math.max(90, columnWidth(i) + (e.key === "ArrowRight" ? 20 : -20)) })); } }} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) { const th = e.currentTarget.closest("th")!; setWidths((prev) => ({ ...prev, [i]: Math.max(90, e.clientX - th.getBoundingClientRect().left) })); } }} className="absolute -right-2.5 top-0 bottom-0 w-2 cursor-col-resize touch-none hover:bg-accent" />
                     {sort?.col === i && (sort.dir === 1 ? <ArrowUp size={11} className="text-accent" /> : <ArrowDown size={11} className="text-accent" />)}
                   </div>
@@ -269,7 +283,7 @@ export default function ResultsGrid({
                 <td colSpan={visCols.length + 1} className="text-center py-8 text-mute text-[12px] font-sans">
                   {/* an empty result is not a filtered-out result — saying so sent people
                       hunting for a filter they never typed */}
-                  {filter.trim() ? "No rows match the current filter." : "The query returned no rows."}
+                  {filter.trim() ? "No rows match the current filter." : cursorName ? "The cursor returned no rows." : "The query returned no rows."}
                 </td>
               </tr>
             )}
@@ -280,19 +294,19 @@ export default function ResultsGrid({
       <HorizontalScrollbar target={gridRef} contentKey={visCols.map(({ i }) => `${i}:${columnWidth(i)}`).join(",")} />
 
       {/* pagination */}
-      <div className="flex items-center gap-2 px-2.5 py-1 border-t border-bdrsoft text-[11.5px] text-soft shrink-0">
+      <div className="flex flex-wrap items-center gap-2 px-2.5 py-1 border-t border-bdrsoft text-[11.5px] text-soft shrink-0">
         <span className="tabular-nums">
           {filtered.length.toLocaleString()} row{filtered.length === 1 ? "" : "s"}
-          {filter && ` (filtered from ${rows.length.toLocaleString()})`}
+          {filter.trim() ? ` (filtered from ${rows.length.toLocaleString()})` : cursorName ? " loaded" : ""}
           {/* without this the footer reads "1,000 rows", indistinguishable from a
               statement that really returned 1,000 — the toast is long gone by then */}
           {truncated && (
             <span
               className="text-warn"
-              title={`The statement returns more rows; the server stopped at ${rows.length.toLocaleString()}. Narrow it with a WHERE clause, or aggregate, to see the rest.`}
+              title={cursorName ? "The cursor returned more rows. Increase the cursor row limit and rerun to load more." : `The statement returns more rows; the server stopped at ${rows.length.toLocaleString()}. Narrow it with a WHERE clause, or aggregate, to see the rest.`}
             >
               {" "}
-              · showing first {rows.length.toLocaleString()} (truncated)
+              {cursorName ? "· row limit reached" : `· showing first ${rows.length.toLocaleString()} (truncated)`}
             </span>
           )}
         </span>
@@ -316,9 +330,13 @@ export default function ResultsGrid({
           >
             <ChevronLeft size={14} />
           </button>
-          <span className="tabular-nums">
-            {page + 1} / {pages}
-          </span>
+          {cursorName && pages > 1 ? (
+            <select aria-label={`Page for ${cursorName}`} value={page} onChange={e => setPage(Number(e.target.value))} className="rounded border border-bdr bg-panel2 px-1.5 py-1 text-ink">
+              {Array.from({ length: pages }, (_, i) => <option key={i} value={i}>Page {i + 1} of {pages}</option>)}
+            </select>
+          ) : (
+            <span className="tabular-nums">{page + 1} / {pages}</span>
+          )}
           <button
             className="p-1 rounded hover:bg-panel3 disabled:opacity-30"
             disabled={page >= pages - 1}
