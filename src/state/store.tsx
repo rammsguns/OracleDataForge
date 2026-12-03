@@ -529,12 +529,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const openTab = useCallback((kind: TabKind, title: string, payload?: string) => {
     const fullAccess = accessRole === "Administrator" || accessRole === "Developer";
     const viewerTabs: TabKind[] = ["worksheet", "data", "object", "history", "deps", "versions"];
-    const allowed = kind === "ai" || fullAccess || (accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
+    const allowed = kind === "ai" || kind === "text" || fullAccess || (accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
     if (!allowed) {
       toast("warning", accessRole === "Analyst" ? "Analyst access is limited to table data" : "Your role does not have access to this feature");
       return;
     }
-    const existing = tabsRef.current.find((t) => t.kind === kind && t.payload === payload);
+    const existing = kind === "text" ? undefined : tabsRef.current.find((t) => t.kind === kind && t.payload === payload);
     if (existing) {
       setActiveTabId(existing.id);
       return;
@@ -578,7 +578,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (t?.dirty) {
         setConfirm({
           title: `Close ${t.title}?`,
-          body: "This tab has edits that were not compiled. Closing it discards those changes.",
+          body: t.kind === "text" ? "This document has unsaved changes. Closing it discards those changes." : "This tab has edits that were not compiled. Closing it discards those changes.",
           confirmLabel: "Discard & close",
           danger: true,
           onConfirm: () => {

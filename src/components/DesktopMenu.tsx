@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Activity, AlignLeft, Database, FileCode2, FilePlus2, FolderOpen, GitBranch, GitCompareArrows, History, Info, Keyboard, Network, PanelLeft, Plus, RefreshCw, Save, Settings2, ShieldCheck, Users } from "lucide-react";
+import { Bot, Activity, AlignLeft, Database, FileCode2, FilePlus2, FileText, FolderOpen, GitBranch, GitCompareArrows, History, Info, Keyboard, Network, PanelLeft, Plus, RefreshCw, Save, Settings2, ShieldCheck, Users } from "lucide-react";
 import { useStudio } from "../state/store";
 import type { TabKind } from "../types";
 import { download } from "../utils/sql";
@@ -13,10 +13,16 @@ export default function DesktopMenu({ onAbout, onShortcuts, onAccount }: Props) 
   const [open, setOpen] = useState<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const textFileInput = useRef<HTMLInputElement>(null);
   const fullAccess = s.accessRole === "Administrator" || s.accessRole === "Developer";
   const analyst = s.accessRole === "Analyst";
   const active = s.tabs.find(t => t.id === s.activeTabId);
   const newWorksheet = () => s.openTab("worksheet", `Worksheet ${s.tabs.filter(t => t.kind === "worksheet").length + 1}`, `ws-${Date.now()}`);
+  const newTextDocument = () => {
+    let number = 1;
+    while (s.tabs.some(tab => tab.kind === "text" && tab.title === `Untitled ${number}`)) number++;
+    s.openTab("text", `Untitled ${number}`);
+  };
   const newConnection = () => { s.setEditingConn(null); s.setWizardOpen(true); };
   const save = () => download("worksheet.sql", s.sql);
   const tool = (kind: TabKind, title: string) => () => s.openTab(kind, title);
@@ -26,6 +32,9 @@ export default function DesktopMenu({ onAbout, onShortcuts, onAccount }: Props) 
       { label: "New Connection…", icon: <Plus />, action: newConnection, disabled: !fullAccess },
       { label: "Open SQL File…", icon: <FolderOpen />, action: () => fileInput.current?.click(), disabled: analyst },
       { label: "Save Worksheet…", icon: <Save />, shortcut: "Ctrl+S", action: save, disabled: active?.kind !== "worksheet" },
+      null,
+      { label: "New Text Document", icon: <FileText />, action: newTextDocument },
+      { label: "Open Text File…", icon: <FolderOpen />, action: () => textFileInput.current?.click() },
       null,
       { label: "Import Connections…", action: () => s.setImportConnsOpen(true), disabled: !fullAccess },
       { label: "Export Connections…", action: () => s.setExportConnsOpen(true), disabled: !fullAccess },
@@ -129,6 +138,7 @@ export default function DesktopMenu({ onAbout, onShortcuts, onAccount }: Props) 
       <button title="New SQL Worksheet (Ctrl+T)" aria-label="New SQL Worksheet" onClick={newWorksheet} disabled={analyst}><FilePlus2 className="icon-worksheet" /></button>
       <button title="Open SQL File" aria-label="Open SQL File" onClick={() => fileInput.current?.click()} disabled={analyst}><FolderOpen className="icon-folder" /></button>
       <button title="Save Worksheet (Ctrl+S)" aria-label="Save Worksheet" onClick={save} disabled={active?.kind !== "worksheet"}><Save className="icon-save" /></button>
+      <button title="New Text Document" aria-label="New Text Document" onClick={newTextDocument}><FileText className="icon-worksheet" /></button>
       <span className="desktop-toolbar-separator" />
       <button title="Connections Navigator (Ctrl+B)" aria-label="Connections Navigator" aria-pressed={s.sidebarOpen} onClick={s.toggleSidebar}><PanelLeft className="icon-save" /></button>
       <button title="Refresh database objects" aria-label="Refresh database objects" onClick={s.bumpSchema} disabled={!s.activeConnId}><RefreshCw className="icon-connection" /></button>
@@ -145,6 +155,13 @@ export default function DesktopMenu({ onAbout, onShortcuts, onAccount }: Props) 
       if (!file) return;
       try { s.openSqlWorksheet(await file.text(), file.name); }
       catch { s.toast("error", "Could not open the SQL file"); }
+    }} />
+    <input ref={textFileInput} type="file" hidden onChange={async event => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+      try { s.openTab("text", file.name, await file.text()); }
+      catch { s.toast("error", "Could not open the text file"); }
     }} />
   </div>;
 }
