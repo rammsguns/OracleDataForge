@@ -20,8 +20,15 @@ test("worksheet marks Find results and double-clicked words in independently cho
 
   const source = "select customer, SALES_CUSTOMER_ID from CustomerOrders;\n-- customer\nselect v$session, GV$SESSION# from dual;";
   const selections: [number, number][] = [];
+  let worksheetRuns = 0;
+  let globalRuns = 0;
+  const globalKey = (event: InstanceType<typeof browser.Event>) => {
+    if (event instanceof browser.KeyboardEvent && event.key === "Enter" && event.ctrlKey) globalRuns++;
+  };
+  browser.addEventListener("keydown", globalKey);
+  t.after(() => browser.removeEventListener("keydown", globalKey));
   const render = (value: string) => act(async () => root.render(
-    <SqlEditor value={value} onChange={() => {}} onSelectionChange={(start, end) => selections.push([start, end])} />,
+    <SqlEditor value={value} onChange={() => {}} onRun={() => worksheetRuns++} onSelectionChange={(start, end) => selections.push([start, end])} />,
   ));
   await render(source);
   const editor = host.querySelector("textarea")!;
@@ -48,6 +55,9 @@ test("worksheet marks Find results and double-clicked words in independently cho
   editor.focus();
   await key(editor, "f", { ctrlKey: true });
   assert.equal(browser.document.activeElement, find);
+  await key(find, "Enter", { ctrlKey: true });
+  assert.equal(worksheetRuns, 1);
+  assert.equal(globalRuns, 0);
   await input("CUSTOMER");
   assert.deepEqual(decorations('[data-worksheet-find="match"]'), ["customer", "CUSTOMER", "Customer", "customer"]);
   await key(find, "Enter", { shiftKey: true });
@@ -89,7 +99,8 @@ test("Find keeps dense highlights bounded and still navigates to the final match
   const root = createRoot(host as unknown as HTMLElement);
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
 
-  const source = "-- " + "a ".repeat(50_000);
+  const longLine = "-- " + "a ".repeat(50_000);
+  const source = longLine + "\n-- a";
   await act(async () => root.render(<SqlEditor value={source} onChange={() => {}} />));
   const editor = host.querySelector("textarea")!;
   const find = host.querySelector('[role="search"] input') as InstanceType<typeof browser.HTMLInputElement>;
@@ -97,12 +108,17 @@ test("Find keeps dense highlights bounded and still navigates to the final match
     Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, "value")!.set!.call(find, "a");
     find.dispatchEvent(new browser.Event("input", { bubbles: true }));
   });
-  assert.equal(host.querySelector('[role="status"]')!.textContent, "50,000 matches");
+  assert.equal(host.querySelector('[role="status"]')!.textContent, "50,001 matches");
+  const secondLine = [...host.querySelectorAll("pre code > span")].find(span => span.textContent === "-- a");
+  assert.equal(secondLine?.querySelector('[data-worksheet-find="match"]')?.textContent, "a");
   assert.ok(host.querySelectorAll("[data-worksheet-find]").length < 4_001);
-  await act(async () => host.querySelector<InstanceType<typeof browser.HTMLButtonElement>>('button[aria-label^="Previous match"]')!.click());
-  assert.equal(host.querySelector('[role="status"]')!.textContent, "50,000 of 50,000");
+  const previous = host.querySelector<InstanceType<typeof browser.HTMLButtonElement>>('button[aria-label^="Previous match"]')!;
+  await act(async () => previous.click());
+  assert.equal(host.querySelector('[role="status"]')!.textContent, "50,001 of 50,001");
+  await act(async () => previous.click());
+  assert.equal(host.querySelector('[role="status"]')!.textContent, "50,000 of 50,001");
   assert.equal(host.querySelector('[data-worksheet-find="active"]')!.textContent, "a");
-  assert.equal(editor.selectionStart, source.lastIndexOf("a"));
+  assert.equal(editor.selectionStart, longLine.lastIndexOf("a"));
   assert.equal(editor.selectionEnd, editor.selectionStart);
   assert.equal(host.querySelector("pre code")!.textContent, source + "\n");
 });

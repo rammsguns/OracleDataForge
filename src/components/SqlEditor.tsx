@@ -2,11 +2,11 @@ import HorizontalScrollbar from "./HorizontalScrollbar";
 import { useCodeCompletion } from "./useCodeCompletion";
 import { useEditorUndo } from "./useEditorUndo";
 import { useEditorTools } from "./EditorTools";
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Highlighter, Search } from "lucide-react";
 import { tokenize } from "../utils/sql";
 import { useHighlightWindow } from "../utils/highlightWindow";
-import { MARK_COLORS, WORKSHEET_PAINT_BUDGET, selectedWorksheetWord, worksheetDecorations, worksheetMatches, type MarkColor, type WorksheetMark } from "../utils/worksheetMarks";
+import { MARK_COLORS, WORKSHEET_PAINT_BUDGET, selectedWorksheetWord, worksheetDecorations, worksheetMatches, worksheetViewportRanges, type MarkColor, type WorksheetMark } from "../utils/worksheetMarks";
 
 const CLS: Record<string, string> = {
   kw: "text-[var(--syn-kw)] font-semibold",
@@ -46,6 +46,7 @@ export default function SqlEditor({
   const editor = useEditorTools(value, taRef, errorLine);
   const LINE_H = editor.lineHeight;
   const preRef = useRef<HTMLPreElement>(null);
+  const measureRef = useRef<HTMLSpanElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const undoHistory = useEditorUndo({ value, onChange, taRef, historyKey });
   const completion = useCodeCompletion(taRef, value, undoHistory.recordChange);
@@ -68,14 +69,33 @@ export default function SqlEditor({
     color: mark.color, matches: worksheetMatches(value, mark.text, mark.mode),
   })), [marks, value]);
   const activeIndex = navigation?.matches === matches ? navigation.index : -1;
-  const [viewportStart, setViewportStart] = useState(0);
+  const [viewport, setViewport] = useState({ top: 0, left: 0, height: 0, width: 0, cellWidth: editor.fontSize * 0.6 });
+  const captureViewport = useCallback(() => {
+    const ta = taRef.current;
+    if (!ta) return;
+    const width = measureRef.current?.getBoundingClientRect().width;
+    const next = { top: ta.scrollTop, left: ta.scrollLeft, height: ta.clientHeight, width: ta.clientWidth,
+      cellWidth: width ? width / 16 : editor.fontSize * 0.6 };
+    setViewport(prev => prev.top === next.top && prev.left === next.left && prev.height === next.height &&
+      prev.width === next.width && prev.cellWidth === next.cellWidth ? prev : next);
+  }, [editor.fontSize]);
   const pendingScroll = useRef<typeof navigation>(undefined);
   const possibleDenseMarks = markedMatches.reduce((count, mark) => count + mark.matches.length, matches.length) > WORKSHEET_PAINT_BUDGET;
   const visibleTokens = windowed?.mid ?? tokens;
   const startOffset = windowed?.head.length ?? 0;
   const endOffset = value.length - (windowed?.tail.length ?? 0);
-  const decorations = useMemo(() => worksheetDecorations(markedMatches, matches, activeIndex, startOffset, endOffset, viewportStart),
-    [markedMatches, matches, activeIndex, startOffset, endOffset, viewportStart]);
+  const viewportRanges = useMemo(() => possibleDenseMarks ? worksheetViewportRanges(lines, lineOffsets, LINE_H, viewport) : [],
+    [possibleDenseMarks, lines, lineOffsets, LINE_H, viewport]);
+  const decorations = useMemo(() => worksheetDecorations(markedMatches, matches, activeIndex, startOffset, endOffset, viewportRanges),
+    [markedMatches, matches, activeIndex, startOffset, endOffset, viewportRanges]);
+
+  useEffect(() => {
+    const ta = taRef.current;
+    if (!possibleDenseMarks || !ta) return;
+    const observer = new ResizeObserver(captureViewport);
+    observer.observe(ta);
+    return () => observer.disconnect();
+  }, [possibleDenseMarks, captureViewport]);
 
   const addMark = (text: string, mode: WorksheetMark["mode"]) => {
     setMarks(previous => [...previous.filter(mark => mark.mode !== mode || mark.text.toLowerCase() !== text.toLowerCase()),
@@ -120,12 +140,7 @@ export default function SqlEditor({
       preRef.current.scrollLeft = taRef.current.scrollLeft;
     }
     if (gutterRef.current) gutterRef.current.scrollTop = taRef.current.scrollTop;
-    if (possibleDenseMarks) {
-      const row = Math.min(lines.length - 1, Math.max(0, Math.floor(taRef.current.scrollTop / LINE_H)));
-      // Estimate the left edge in characters. The paint window includes slack for tabs and font metrics.
-      const column = Math.max(0, Math.floor(taRef.current.scrollLeft / (editor.fontSize * 0.6)));
-      setViewportStart(lineOffsets[row] + Math.min(lines[row].length, 256 * Math.floor(column / 256)));
-    }
+    if (possibleDenseMarks) captureViewport();
     syncWindow();
   };
 
@@ -173,11 +188,6 @@ export default function SqlEditor({
       return;
     }
     if (completion.onKeyDown(e)) return;
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      onRun?.();
-      return;
-    }
     if (e.key === "Tab") {
       e.preventDefault();
       const ta = e.currentTarget;
@@ -205,6 +215,12 @@ export default function SqlEditor({
     <div className="relative h-full min-h-0 min-w-0 w-full flex flex-col bg-panel2 font-mono text-[13px] overflow-hidden" style={editor.style}
       onKeyDown={e => {
         const modifier = e.ctrlKey || e.metaKey;
+        if (modifier && e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.nativeEvent.isComposing) onRun?.();
+          return;
+        }
         if (modifier && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
           e.preventDefault();
           findRef.current?.focus();
@@ -267,6 +283,8 @@ export default function SqlEditor({
       </div>
 
       <div className="relative flex-1 min-w-0">
+        {possibleDenseMarks && <span ref={measureRef} aria-hidden className="invisible absolute pointer-events-none"
+          style={{ fontFamily: sharedStyle.fontFamily, fontSize: sharedStyle.fontSize }}>0000000000000000</span>}
         {/* highlight layer */}
         <pre ref={preRef} aria-hidden className="absolute inset-0 overflow-hidden m-0 pointer-events-none text-ink" style={{ ...sharedStyle, color: 'var(--editor-fg, var(--ink))' }}>
           {errorLine != null && (
