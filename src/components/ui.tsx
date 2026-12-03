@@ -10,6 +10,7 @@ type BtnBaseProps = {
   disabled?: boolean;
   autoFocus?: boolean;
   className?: string;
+  "aria-expanded"?: boolean;
 };
 
 /**
@@ -32,6 +33,7 @@ export function Btn({
   autoFocus,
   className = "",
   "aria-label": ariaLabel,
+  "aria-expanded": ariaExpanded,
 }: BtnProps) {
   const base =
     "inline-flex items-center gap-1.5 rounded-md px-2.5 h-7 text-[12px] font-medium transition-colors select-none disabled:opacity-40 disabled:pointer-events-none";
@@ -55,6 +57,7 @@ export function Btn({
       onClick={onClick}
       title={title}
       aria-label={ariaLabel ?? title}
+      aria-expanded={ariaExpanded}
       disabled={disabled}
       autoFocus={autoFocus}
       data-dialog-autofocus={autoFocus || undefined}
