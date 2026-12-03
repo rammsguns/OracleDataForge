@@ -123,6 +123,10 @@ test('the package compare icon opens saved versions for the current component an
   assert.equal(host.querySelector('[role="dialog"]'), null);
   assert.equal(host.querySelector('textarea')!.value, draft);
   assert.equal(browser.document.activeElement, button);
+
+  await act(async () => root.render(<StudioSnapshot value={{ ...studio, accessRole: 'Viewer' }}><ObjectEditor object={object} tabId="compare" /></StudioSnapshot>));
+  assert.equal(host.querySelector('button[aria-label="Compare Versions"]'), null);
+  assert.equal(history.mock.callCount(), 2);
 });
 
 test('legacy foreign-source tabs remain read-only and refresh using the resolved owner', async t => {

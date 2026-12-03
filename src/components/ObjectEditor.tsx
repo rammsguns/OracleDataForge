@@ -294,7 +294,8 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   // tree distinguishes SYS.STANDARD from your own package, and recompiling a dictionary
   // object can leave the instance unusable. The backend refuses these too.
   const systemObject = src?.systemObject === true;
-  const canWrite = !owner && !src?.owner && (s.accessRole === "Administrator" || s.accessRole === "Developer");
+  const fullAccess = s.accessRole === "Administrator" || s.accessRole === "Developer";
+  const canWrite = !owner && !src?.owner && fullAccess;
   const editable = canWrite && !conn?.readOnly && !!type && EDITABLE.has(type) && !systemObject;
   const effType = type ? (showingBody ? `${type} BODY` : type) : null;
 
@@ -465,9 +466,9 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
           <ToolbarSep />
           {type === "PACKAGE" && loaded && (
             <>
-              <Btn variant="toolbar" ref={compareButton} onClick={() => setHistoryPart(showingBody ? "body" : "spec")} title="Compare Versions">
+              {fullAccess && <Btn variant="toolbar" ref={compareButton} onClick={() => setHistoryPart(showingBody ? "body" : "spec")} title="Compare Versions">
                 <GitCompareArrows size={15} aria-hidden="true" />
-              </Btn>
+              </Btn>}
               <Btn variant="toolbar" onClick={() => setExportOpen(true)} title="Export package specification and body">
                 <Download size={15} /> Export
               </Btn>
@@ -706,7 +707,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
       {exportOpen && (
         <PackageExport object={object} spec={spec} body={hasBody ? body : null} dirty={dirty} onClose={() => setExportOpen(false)} />
       )}
-      {historyPart && (
+      {fullAccess && historyPart && (
         <Modal title={`Compare Versions — ${historyOwner ? `${historyOwner}.` : ""}${object}`} width={1280} onClose={() => {
           setHistoryPart(null);
           compareButton.current?.focus();
