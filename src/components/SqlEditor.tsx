@@ -6,7 +6,7 @@ import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type R
 import { ArrowDown, ArrowUp, Highlighter, Search } from "lucide-react";
 import { tokenize } from "../utils/sql";
 import { useHighlightWindow } from "../utils/highlightWindow";
-import { MARK_COLORS, selectedWorksheetWord, worksheetDecorations, worksheetMatches, type MarkColor, type WorksheetMark } from "../utils/worksheetMarks";
+import { MARK_COLORS, WORKSHEET_PAINT_BUDGET, selectedWorksheetWord, worksheetDecorations, worksheetMatches, type MarkColor, type WorksheetMark } from "../utils/worksheetMarks";
 
 const CLS: Record<string, string> = {
   kw: "text-[var(--syn-kw)] font-semibold",
@@ -50,7 +50,15 @@ export default function SqlEditor({
   const undoHistory = useEditorUndo({ value, onChange, taRef, historyKey });
   const completion = useCodeCompletion(taRef, value, undoHistory.recordChange);
 
-  const lines = value.split("\n");
+  const lines = useMemo(() => value.split("\n"), [value]);
+  const lineOffsets = useMemo(() => {
+    let offset = 0;
+    return lines.map(line => {
+      const start = offset;
+      offset += line.length + 1;
+      return start;
+    });
+  }, [lines]);
   const tokens = useMemo(() => tokenize(value), [value]);
   // a pasted migration script is as big as a dictionary package — same treatment
   const { windowed, syncWindow } = useHighlightWindow(value, tokens, taRef, LINE_H);
@@ -60,13 +68,14 @@ export default function SqlEditor({
     color: mark.color, matches: worksheetMatches(value, mark.text, mark.mode),
   })), [marks, value]);
   const activeIndex = navigation?.matches === matches ? navigation.index : -1;
-  const activeMatch = matches[activeIndex];
-  const pendingScroll = useRef<typeof activeMatch>(undefined);
+  const [viewportStart, setViewportStart] = useState(0);
+  const pendingScroll = useRef<typeof navigation>(undefined);
+  const possibleDenseMarks = markedMatches.reduce((count, mark) => count + mark.matches.length, matches.length) > WORKSHEET_PAINT_BUDGET;
   const visibleTokens = windowed?.mid ?? tokens;
   const startOffset = windowed?.head.length ?? 0;
   const endOffset = value.length - (windowed?.tail.length ?? 0);
-  const decorations = useMemo(() => worksheetDecorations(markedMatches, matches, activeIndex, startOffset, endOffset),
-    [markedMatches, matches, activeIndex, startOffset, endOffset]);
+  const decorations = useMemo(() => worksheetDecorations(markedMatches, matches, activeIndex, startOffset, endOffset, viewportStart),
+    [markedMatches, matches, activeIndex, startOffset, endOffset, viewportStart]);
 
   const addMark = (text: string, mode: WorksheetMark["mode"]) => {
     setMarks(previous => [...previous.filter(mark => mark.mode !== mode || mark.text.toLowerCase() !== text.toLowerCase()),
@@ -79,9 +88,12 @@ export default function SqlEditor({
     return visibleTokens.map((token, i) => {
       const start = offset;
       offset += token.text.length;
+      while (index < decorations.length && decorations[index].end <= start) index++;
+      if (index === decorations.length || decorations[index].start >= offset) {
+        return <span key={i} className={CLS[token.cls]}>{token.text}</span>;
+      }
       const parts: ReactNode[] = [];
       let cursor = start;
-      while (index < decorations.length && decorations[index].end <= start) index++;
       while (index < decorations.length && decorations[index].start < offset) {
         const { start: markStart, end: markEnd, color: markColor, find } = decorations[index];
         const end = Math.min(offset, markEnd);
@@ -108,6 +120,12 @@ export default function SqlEditor({
       preRef.current.scrollLeft = taRef.current.scrollLeft;
     }
     if (gutterRef.current) gutterRef.current.scrollTop = taRef.current.scrollTop;
+    if (possibleDenseMarks) {
+      const row = Math.min(lines.length - 1, Math.max(0, Math.floor(taRef.current.scrollTop / LINE_H)));
+      // Estimate the left edge in characters. The paint window includes slack for tabs and font metrics.
+      const column = Math.max(0, Math.floor(taRef.current.scrollLeft / (editor.fontSize * 0.6)));
+      setViewportStart(lineOffsets[row] + Math.min(lines[row].length, 256 * Math.floor(column / 256)));
+    }
     syncWindow();
   };
 
@@ -122,9 +140,15 @@ export default function SqlEditor({
     const index = activeIndex < 0
       ? direction === 1 ? 0 : matches.length - 1
       : (activeIndex + direction + matches.length) % matches.length;
-    pendingScroll.current = matches[index];
-    setNavigation({ matches, index });
-    const line = value.slice(0, matches[index].start).split("\n").length;
+    const request = { matches, index };
+    const { start } = matches[index];
+    pendingScroll.current = request;
+    setNavigation(request);
+    // Keep the Find control focused, but move the worksheet execution caret to the hit.
+    ta.setSelectionRange(start, start);
+    undoHistory.syncSelection();
+    onSelectionChange?.(start, start);
+    const line = value.slice(0, start).split("\n").length;
     ta.scrollTop = Math.max(0, (line - 1) * LINE_H + 10 - ta.clientHeight / 2);
     syncScroll();
   };
@@ -133,7 +157,7 @@ export default function SqlEditor({
   useEffect(() => {
     const ta = taRef.current;
     const hit = preRef.current?.querySelector('[data-worksheet-find="active"]');
-    if (!ta || !hit || activeMatch !== pendingScroll.current) return;
+    if (!ta || !hit || !navigation || navigation !== pendingScroll.current) return;
     pendingScroll.current = undefined;
     const viewport = ta.getBoundingClientRect();
     const left = hit.getBoundingClientRect().left - viewport.left;
@@ -141,7 +165,7 @@ export default function SqlEditor({
       ta.scrollLeft += left - 12;
       syncScroll();
     }
-  }, [activeMatch, windowed]);
+  }, [navigation, windowed]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (undoHistory.onKeyDown(e)) {

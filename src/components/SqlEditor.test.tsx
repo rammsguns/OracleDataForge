@@ -19,7 +19,10 @@ test("worksheet marks Find results and double-clicked words in independently cho
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
 
   const source = "select customer, SALES_CUSTOMER_ID from CustomerOrders;\n-- customer\nselect v$session, GV$SESSION# from dual;";
-  const render = (value: string) => act(async () => root.render(<SqlEditor value={value} onChange={() => {}} />));
+  const selections: [number, number][] = [];
+  const render = (value: string) => act(async () => root.render(
+    <SqlEditor value={value} onChange={() => {}} onSelectionChange={(start, end) => selections.push([start, end])} />,
+  ));
   await render(source);
   const editor = host.querySelector("textarea")!;
   const find = host.querySelector('input:not([type="checkbox"]):not([type="range"])') as InstanceType<typeof browser.HTMLInputElement>;
@@ -49,6 +52,10 @@ test("worksheet marks Find results and double-clicked words in independently cho
   assert.deepEqual(decorations('[data-worksheet-find="match"]'), ["customer", "CUSTOMER", "Customer", "customer"]);
   await key(find, "Enter", { shiftKey: true });
   assert.match(host.querySelector('[role="status"]')!.textContent!, /4 of 4/);
+  const lastCustomer = source.lastIndexOf("customer");
+  assert.deepEqual(selections.at(-1), [lastCustomer, lastCustomer]);
+  assert.equal(editor.selectionEnd, lastCustomer);
+  assert.equal(browser.document.activeElement, find);
   await key(find, "Enter");
   assert.match(host.querySelector('[role="status"]')!.textContent!, /1 of 4/);
   await choose("Green");
@@ -74,4 +81,59 @@ test("worksheet marks Find results and double-clicked words in independently cho
   await act(async () => button("Clear marks").click());
   assert.equal(decorations("[data-worksheet-mark]").length, 0);
   assert.deepEqual(decorations('[data-worksheet-find="match"]'), ["v$session", "V$SESSION"]);
+});
+
+test("Find keeps dense highlights bounded and still navigates to the final match", async t => {
+  const host = browser.document.createElement("div");
+  browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+
+  const source = "-- " + "a ".repeat(50_000);
+  await act(async () => root.render(<SqlEditor value={source} onChange={() => {}} />));
+  const editor = host.querySelector("textarea")!;
+  const find = host.querySelector('[role="search"] input') as InstanceType<typeof browser.HTMLInputElement>;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, "value")!.set!.call(find, "a");
+    find.dispatchEvent(new browser.Event("input", { bubbles: true }));
+  });
+  assert.equal(host.querySelector('[role="status"]')!.textContent, "50,000 matches");
+  assert.ok(host.querySelectorAll("[data-worksheet-find]").length < 4_001);
+  await act(async () => host.querySelector<InstanceType<typeof browser.HTMLButtonElement>>('button[aria-label^="Previous match"]')!.click());
+  assert.equal(host.querySelector('[role="status"]')!.textContent, "50,000 of 50,000");
+  assert.equal(host.querySelector('[data-worksheet-find="active"]')!.textContent, "a");
+  assert.equal(editor.selectionStart, source.lastIndexOf("a"));
+  assert.equal(editor.selectionEnd, editor.selectionStart);
+  assert.equal(host.querySelector("pre code")!.textContent, source + "\n");
+});
+
+test("repeating Find scrolls back to a single result on a long line", async t => {
+  const host = browser.document.createElement("div");
+  browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+
+  const source = "-- " + " ".repeat(200) + "target";
+  await act(async () => root.render(<SqlEditor value={source} onChange={() => {}} />));
+  const editor = host.querySelector("textarea")!;
+  const find = host.querySelector('[role="search"] input') as InstanceType<typeof browser.HTMLInputElement>;
+  Object.defineProperty(editor, "clientWidth", { value: 500 });
+  const originalRect = browser.HTMLElement.prototype.getBoundingClientRect;
+  t.mock.method(browser.HTMLElement.prototype, "getBoundingClientRect", function (this: InstanceType<typeof browser.HTMLElement>) {
+    if (this.getAttribute("data-worksheet-find") === "active") {
+      return new browser.DOMRect(1_600 - editor.scrollLeft, 0, 48, 20);
+    }
+    return originalRect.call(this);
+  });
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, "value")!.set!.call(find, "target");
+    find.dispatchEvent(new browser.Event("input", { bubbles: true }));
+  });
+  const next = host.querySelector<InstanceType<typeof browser.HTMLButtonElement>>('button[aria-label^="Next match"]')!;
+  await act(async () => next.click());
+  const matchScroll = editor.scrollLeft;
+  assert.equal(matchScroll, 1_588);
+  editor.scrollLeft = 0;
+  await act(async () => next.click());
+  assert.equal(editor.scrollLeft, matchScroll);
 });

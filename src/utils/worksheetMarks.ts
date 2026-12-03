@@ -40,33 +40,62 @@ export function worksheetMatches(value: string, text: string, mode: WorksheetMar
   }));
 }
 
+export const WORKSHEET_PAINT_BUDGET = 4000;
+
 export function worksheetDecorations(
   marks: { color: MarkColor; matches: Match[] }[],
   search: Match[],
   active: number,
   from: number,
   to: number,
+  viewportStart: number,
 ): Decoration[] {
-  type Event = { offset: number; layer: number; color?: MarkColor; find?: Decoration["find"]; open: boolean };
-  const events: Event[] = [];
-  const add = (matches: Match[], layer: number, color?: MarkColor) => {
-    // Ignore offscreen ranges without scanning them every time the highlight window moves.
+  if (from >= to) return [];
+  const layersToPaint = [...marks, { matches: search, color: undefined }];
+  const boundary = (matches: Match[], key: "start" | "end", offset: number) => {
     let first = 0;
     let last = matches.length;
     while (first < last) {
       const mid = (first + last) >>> 1;
-      if (matches[mid].end <= from) first = mid + 1;
+      if (matches[mid][key] < offset) first = mid + 1;
       else last = mid;
     }
-    for (let i = first; i < matches.length && matches[i].start < to; i++) {
-      const { start, end } = matches[i];
-      const find = color ? undefined : i === active ? "active" : "match";
-      events.push({ offset: Math.max(start, from), layer, color, find, open: true });
-      events.push({ offset: Math.min(end, to), layer, open: false });
-    }
+    return first;
   };
-  marks.forEach(({ matches, color }, index) => add(matches, index, color));
-  add(search, marks.length);
+  const slices = () => layersToPaint.map(({ matches }) => ({
+    first: boundary(matches, "end", from + 1),
+    last: boundary(matches, "start", to),
+  }));
+  let ranges = slices();
+  const visibleFrom = from;
+  const visibleTo = to;
+  const activeHit = search[active];
+  const activeIsVisible = activeHit && activeHit.start < to && activeHit.end > from;
+  if (ranges.reduce((count, range) => count + range.last - range.first, 0) > WORKSHEET_PAINT_BUDGET) {
+    // One long literal or comment can contain thousands of hits within a single syntax token.
+    // Keep the decorated text near the viewport, while always painting the active Find hit.
+    from = Math.min(to - 1, Math.max(from, viewportStart - 500));
+    to = Math.min(to, from + WORKSHEET_PAINT_BUDGET);
+    ranges = slices();
+  }
+  type Event = { offset: number; layer: number; color?: MarkColor; find?: Decoration["find"]; open: boolean };
+  const events: Event[] = [];
+  const add = (start: number, end: number, layer: number, color?: MarkColor, find?: Decoration["find"]) => {
+    events.push({ offset: start, layer, color, find, open: true });
+    events.push({ offset: end, layer, open: false });
+  };
+  layersToPaint.forEach(({ matches, color }, layer) => {
+    const { first, last } = ranges[layer];
+    for (let i = first; i < last; i++) {
+      const { start, end } = matches[i];
+      add(Math.max(start, from), Math.min(end, to), layer, color, color ? undefined : i === active ? "active" : "match");
+    }
+  });
+  if (activeIsVisible && (activeHit.start < from || activeHit.end > to)) {
+    // Paint just the missing portion of the active hit, without duplicating a layer.
+    if (Math.max(visibleFrom, activeHit.start) < from) add(Math.max(visibleFrom, activeHit.start), Math.min(from, activeHit.end), marks.length, undefined, "active");
+    if (Math.min(visibleTo, activeHit.end) > to) add(Math.max(to, activeHit.start), Math.min(visibleTo, activeHit.end), marks.length, undefined, "active");
+  }
   events.sort((a, b) => a.offset - b.offset || Number(a.open) - Number(b.open));
 
   const decorations: Decoration[] = [];
