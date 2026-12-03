@@ -5,7 +5,7 @@ import { useStudio } from '../state/store';
 import { Btn, Modal } from './ui';
 
 export default function PackageSyncDialog({ connId, name, onClose, onDone }: {
-  connId: string; name: string; onClose: () => void; onDone: () => void;
+  connId: string; name: string; onClose: () => void; onDone: () => void | Promise<void>;
 }) {
   const s = useStudio();
   const [source, setSource] = useState<{ spec: string; body: string } | null>(null);
@@ -34,6 +34,7 @@ export default function PackageSyncDialog({ connId, name, onClose, onDone }: {
     if (busy || !source || !writable || !selected.size) return;
     setBusy(true); setError('');
     let saved = false;
+    let synced = false;
     try {
       const current = await api.source(connId, name, 'PACKAGE');
       if (current.source !== source.spec || current.bodySource !== source.body) throw new Error('Package source changed. Close and reopen Sync Spec to review the latest source.');
@@ -54,12 +55,15 @@ export default function PackageSyncDialog({ connId, name, onClose, onDone }: {
       if (bodyResult.status !== 'VALID') {
         throw new Error('Specification saved, but the body did not compile: ' + (bodyResult.errors.map(e => `Line ${e.line}: ${e.text}`).join('\n') || bodyResult.status));
       }
-      s.toast('success', `${name} specification synced and package compiled`);
-      onClose();
+      synced = true;
     } catch (e) { setError((e as Error).message); }
     finally {
+      if (saved) await onDone();
       setBusy(false);
-      if (saved) onDone();
+    }
+    if (synced) {
+      s.toast('success', `${name} specification synced and package compiled`);
+      onClose();
     }
   };
   return <Modal title={`Package Sync — ${name}`} width={900} onClose={() => { if (!busy) onClose(); }}>

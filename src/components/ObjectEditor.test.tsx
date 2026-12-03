@@ -456,13 +456,18 @@ test('the Sync Spec icon previews missing declarations and refreshes saved sourc
   let spec = 'CREATE OR REPLACE PACKAGE SYNC_PKG AS PROCEDURE existing; END;';
   const body = 'CREATE OR REPLACE PACKAGE BODY SYNC_PKG AS PROCEDURE existing IS BEGIN NULL; END; PROCEDURE missing IS BEGIN NULL; END; END;';
   const compileCalls: string[] = [];
-  t.mock.method(api, 'source', async () => ({
-    name: object, type: 'PACKAGE', source: spec, bodySource: body,
-    properties: [{
-      owner: 'APP', type: 'PACKAGE', status: 'VALID', objectId: 1, created: null, lastDdlTime: null,
-      compilerDiagnostics: { errors: 0, warnings: compileCalls.length ? 1 : 0 },
-    }],
-  }));
+  let finishRefresh!: () => void;
+  const refresh = new Promise<void>(resolve => { finishRefresh = resolve; });
+  t.mock.method(api, 'source', async () => {
+    if (compileCalls.length) await refresh;
+    return {
+      name: object, type: 'PACKAGE', source: spec, bodySource: body,
+      properties: [{
+        owner: 'APP', type: 'PACKAGE', status: 'VALID', objectId: 1, created: null, lastDdlTime: null,
+        compilerDiagnostics: { errors: 0, warnings: compileCalls.length ? 1 : 0 },
+      }],
+    };
+  });
   t.mock.method(api, 'packagePresence', async () => ({ peers: [] }));
   const query = t.mock.method(api, 'query', async (_id: string, sql: string, confirmed: boolean) => {
     assert.match(sql, /PROCEDURE existing;.*PROCEDURE missing;/s);
@@ -505,7 +510,12 @@ test('the Sync Spec icon previews missing declarations and refreshes saved sourc
 
   assert.deepEqual(compileCalls, ['PACKAGE', 'PACKAGE BODY']);
   assert.equal(refreshes, 1);
+  assert.equal(host.querySelector('[role="dialog"]'), dialog);
+  assert.ok(button.hasAttribute('disabled'));
+  await act(async () => finishRefresh());
+  await new Promise<void>(resolve => browser.requestAnimationFrame(() => resolve()));
   assert.equal(host.querySelector('[role="dialog"]'), null);
+  assert.equal(browser.document.activeElement, button);
   assert.equal(host.querySelector('textarea')!.value, spec);
   assert.match(host.querySelector('[aria-label="Object details"]')!.textContent!, /Compiler warnings1/);
 });

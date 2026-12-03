@@ -745,9 +745,9 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
         <PackageSyncDialog connId={connId} name={src.name} onClose={() => {
           setSyncSpecOpen(false);
           requestAnimationFrame(() => syncSpecButton.current?.focus());
-        }} onDone={() => {
+        }} onDone={async () => {
           s.bumpSchema();
-          if (mounted.current) void reloadSource(false);
+          if (mounted.current) await reloadSource(false);
         }} />
       )}
       {fullAccess && historyPart && (
