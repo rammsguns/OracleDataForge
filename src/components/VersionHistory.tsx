@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FileCode2, GitCommitVertical, History, RefreshCcw, RotateCcw, ScrollText } from "lucide-react";
 import { useStudio } from "../state/store";
 import { useAiContext } from "../state/aiContext";
 import { api, type ChangeLogEntry, type VersionFile, type VersionSummary } from "../utils/api";
-import DiffView from "./DiffView";
+import VersionDiff from "./VersionDiff";
 import { Badge, EmptyState, Spinner } from "./ui";
 
 const ACTION_TONE: Record<string, "ok" | "warn" | "err"> = {
@@ -19,20 +19,24 @@ const fmtAt = (iso: string) => {
 
 /* ---------- main tab ---------- */
 
-export default function VersionHistory() {
+export default function VersionHistory({ target }: { target?: { connectionId: string; name: string; type: "PACKAGE" | "PACKAGE BODY" } } = {}) {
   const s = useStudio();
-  const conn = s.connections.find((c) => c.id === s.activeConnId);
+  const conn = s.connections.find((c) => c.id === (target?.connectionId ?? s.activeConnId));
   const connId = conn?.live ? conn.id : null;
+  const targetName = target?.name;
+  const targetType = target?.type;
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [objects, setObjects] = useState<VersionSummary[]>([]);
   const [log, setLog] = useState<ChangeLogEntry[]>([]);
-  const [selected, setSelected] = useState<{ name: string; type: string } | null>(null);
+  const [selected, setSelected] = useState<{ name: string; type: string } | null>(target ?? null);
   const [detail, setDetail] = useState<VersionFile | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(Boolean(target));
   const [versionIdx, setVersionIdx] = useState(0); // index into detail.versions, newest = last
+  const [baseVersionIdx, setBaseVersionIdx] = useState<number | null>(null);
   const [view, setView] = useState<"source" | "diff">("source");
+  const detailRequest = useRef(0);
   useAiContext('version-history', () => ({ objectName: selected?.name ?? '', source: detail?.versions[versionIdx]?.source ?? '', data: { selected, versionIndex: versionIdx, view, error, loading, note: 'Supplied source is a saved historical version, not necessarily the current database source.' } }));
 
   const refresh = useCallback(() => {
@@ -48,23 +52,32 @@ export default function VersionHistory() {
       .finally(() => setLoading(false));
   }, [connId]);
 
-  // load on open and after any DDL ran elsewhere in the app
-  useEffect(() => { refresh(); }, [refresh, s.schemaBump]);
-
   const openObject = useCallback((name: string, type: string) => {
     if (!connId) return;
+    const request = ++detailRequest.current;
     setSelected({ name, type });
     setDetail(null);
+    setError(null);
     setDetailLoading(true);
     api.versionsOf(connId, name, type)
       .then((vf) => {
+        if (request !== detailRequest.current) return;
         setDetail(vf);
         setVersionIdx(vf.versions.length - 1);
-        setView("source");
+        setBaseVersionIdx(null);
+        setView(targetName && vf.versions.length >= 2 ? "diff" : "source");
       })
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setDetailLoading(false));
-  }, [connId]);
+      .catch((e: Error) => { if (request === detailRequest.current) setError(e.message); })
+      .finally(() => { if (request === detailRequest.current) setDetailLoading(false); });
+  }, [connId, targetName]);
+
+  const refreshHistory = useCallback(() => {
+    if (targetName && targetType) openObject(targetName, targetType);
+    else refresh();
+  }, [openObject, refresh, targetName, targetType]);
+
+  useEffect(() => { refreshHistory(); }, [refreshHistory, s.schemaBump]);
+  useEffect(() => () => { detailRequest.current++; }, []);
 
   if (!conn?.live) {
     return (
@@ -77,7 +90,8 @@ export default function VersionHistory() {
   }
 
   const cur = detail?.versions[versionIdx];
-  const prev = versionIdx > 0 ? detail?.versions[versionIdx - 1] : undefined;
+  const adjacentVersion = detail?.versions[versionIdx > 0 ? versionIdx - 1 : versionIdx + 1];
+  const baseVersion = baseVersionIdx === null ? adjacentVersion : detail?.versions[baseVersionIdx];
 
   // Restore = seed the worksheet with this version as a runnable statement; nothing executes
   // here — running it goes through the normal guards and captures a NEW version (by design).
@@ -96,16 +110,16 @@ export default function VersionHistory() {
       <div className="px-3 py-2 border-b border-bdrsoft flex items-center gap-2 shrink-0">
         <History size={14} className="text-accenthi" />
         <span className="text-[12.5px] font-semibold">Version History</span>
-        <span className="text-[10.5px] text-mute">
+        {!target && <span className="text-[10.5px] text-mute">
           code objects (procedures, functions, packages, triggers) are versioned automatically on every CREATE — data is not
-        </span>
+        </span>}
         <button
           aria-label="Refresh versions"
           title="Refresh"
-          onClick={refresh}
+          onClick={refreshHistory}
           className="ml-auto p-1 rounded text-mute hover:text-accenthi hover:bg-panel3 transition-colors"
         >
-          <RefreshCcw size={13} className={loading ? "df-spin" : ""} />
+          <RefreshCcw size={13} className={loading || detailLoading ? "df-spin" : ""} />
         </button>
       </div>
 
@@ -115,9 +129,9 @@ export default function VersionHistory() {
         </div>
       )}
 
-      <div className="flex-1 min-h-0 grid grid-cols-[280px_1fr] gap-3 p-3">
+      <div className={`flex-1 min-h-0 grid gap-3 p-3 ${target ? "grid-cols-1" : "grid-cols-[280px_minmax(0,1fr)]"}`}>
         {/* left: objects + change log */}
-        <div className="flex flex-col gap-3 min-h-0">
+        {!target && <div className="flex flex-col gap-3 min-h-0">
           <div className="border border-bdr rounded-lg bg-panel2 flex flex-col min-h-0 flex-1">
             <div className="px-3 py-2 border-b border-bdrsoft flex items-center gap-2 text-[12px] font-semibold text-soft shrink-0">
               <FileCode2 size={13} className="text-accenthi" /> Versioned objects
@@ -176,7 +190,7 @@ export default function VersionHistory() {
               </div>
             )}
           </div>
-        </div>
+        </div>}
 
         {/* right: selected object detail */}
         <div className="border border-bdr rounded-lg bg-panel2 flex flex-col min-h-0">
@@ -186,9 +200,9 @@ export default function VersionHistory() {
               title="Pick an object"
               hint="Select a versioned object (or a change-log entry) to browse its versions, view any snapshot's source, and diff it against the previous version."
             />
-          ) : detailLoading || !detail ? (
+          ) : detailLoading ? (
             <div className="p-4"><Spinner label={`Loading ${selected.name}…`} /></div>
-          ) : (
+          ) : detail && (
             <>
               <div className="px-3 py-2 border-b border-bdrsoft flex items-center gap-2 shrink-0 flex-wrap">
                 <span className="text-[10px] font-bold uppercase tracking-wide text-warn">{detail.type}</span>
@@ -199,14 +213,14 @@ export default function VersionHistory() {
                     <button
                       key={v}
                       onClick={() => setView(v)}
-                      disabled={v === "diff" && !prev}
+                      disabled={v === "diff" && !adjacentVersion}
                       aria-pressed={view === v}
                       className={`px-2 py-0.5 rounded text-[11px] transition-colors disabled:opacity-40 ${
                         view === v ? "bg-accentdim text-accenthi font-semibold" : "text-mute hover:text-soft"
                       }`}
-                      title={v === "diff" ? "Diff against the previous version" : "Full source of the selected version"}
+                      title={v === "diff" ? "Compare two saved versions" : "Full source of the selected version"}
                     >
-                      {v === "source" ? "Source" : "Diff vs previous"}
+                      {v === "source" ? "Source" : "Compare versions"}
                     </button>
                   ))}
                 </div>
@@ -218,7 +232,10 @@ export default function VersionHistory() {
                   return (
                     <button
                       key={v.version}
-                      onClick={() => setVersionIdx(idx)}
+                      onClick={() => {
+                        setVersionIdx(idx);
+                        if (idx === baseVersionIdx) setBaseVersionIdx(null);
+                      }}
                       aria-pressed={idx === versionIdx}
                       className={`px-2 py-0.5 rounded-full text-[11px] font-mono whitespace-nowrap transition-colors ${
                         idx === versionIdx ? "bg-accent text-white" : "bg-panel3 text-mute hover:text-soft"
@@ -232,18 +249,35 @@ export default function VersionHistory() {
                 {cur && (
                   <span className="ml-auto flex items-center gap-2 whitespace-nowrap">
                     <span className="text-[10.5px] text-mute">{cur.action} · {fmtAt(cur.at)}</span>
-                    <button
+                    {!target && <button
                       onClick={restore}
                       className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-soft border border-bdr hover:border-accent/60 hover:text-accenthi hover:bg-accentdim transition-colors"
                       title={`Load v${cur.version} into the worksheet as a runnable statement — review, then run it yourself (running creates a new version)`}
                     >
                       <RotateCcw size={11} /> Restore v{cur.version}
-                    </button>
+                    </button>}
                   </span>
                 )}
               </div>
-              {view === "diff" && prev && cur ? (
-                <DiffView oldSrc={prev.source} newSrc={cur.source} />
+              {view === "diff" && baseVersion && cur ? (
+                <>
+                  <div className="flex shrink-0 items-center gap-2 border-b border-bdrsoft px-3 py-1.5 text-[11px]">
+                    <label className="flex items-center gap-1.5 text-mute">
+                      Compare against
+                      <select
+                        className="rounded border border-bdr bg-panel px-1 py-0.5 text-soft"
+                        value={baseVersionIdx ?? "adjacent"}
+                        onChange={event => setBaseVersionIdx(event.target.value === "adjacent" ? null : Number(event.target.value))}
+                      >
+                        <option value="adjacent">{versionIdx > 0 ? "Previous" : "Next"} version (v{adjacentVersion?.version})</option>
+                        {detail.versions.map((version, index) => index !== versionIdx && (
+                          <option value={index} key={version.version}>v{version.version} · {fmtAt(version.at)}</option>
+                        )).reverse()}
+                      </select>
+                    </label>
+                  </div>
+                  <VersionDiff key={`${baseVersion.version}-${cur.version}`} before={baseVersion} after={cur} />
+                </>
               ) : (
                 <pre className="min-h-0 flex-1 overflow-auto m-0 p-3 font-mono text-[11.5px] leading-relaxed text-soft whitespace-pre-wrap">
                   {cur?.source ?? ""}

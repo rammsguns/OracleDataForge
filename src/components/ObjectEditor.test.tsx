@@ -64,6 +64,7 @@ test('owned objects use the selected owner and connection in the read-only objec
   const { ownedObjectPayload } = await import('../utils/ownedObject');
   const source = t.mock.method(api, 'source', async () => ({ name: 'PKG', type: 'PACKAGE', source: 'CREATE OR REPLACE PACKAGE PKG AS END;', bodySource: 'CREATE OR REPLACE PACKAGE BODY PKG AS END;' }));
   const presence = t.mock.method(api, 'packagePresence', async () => ({ peers: [] }));
+  const history = t.mock.method(api, 'versionsOf', async () => { throw new Error('Foreign history must not be loaded by unqualified name'); });
   const studio = { activeConnId: 'different', accessRole: 'Developer', connections: [{ id: 'other', live: true, user: 'APP' }], setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
   const host = browser.document.createElement('div'); browser.document.body.append(host);
   const root = createRoot(host as unknown as HTMLElement);
@@ -78,6 +79,50 @@ test('owned objects use the selected owner and connection in the read-only objec
   assert.ok(body);
   await act(async () => body.click());
   assert.match(host.querySelector('textarea')!.value, /PACKAGE BODY PKG/);
+  await act(async () => host.querySelector('button[aria-label="Compare Versions"]')!.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
+  assert.match(host.querySelector('[role="dialog"]')!.textContent!, /connection for Mixed\.Owner/);
+  assert.equal(history.mock.callCount(), 0);
+});
+
+test('the package compare icon opens saved versions for the current component and preserves the editor draft', async t => {
+  const object = 'COMPARE_PKG';
+  const spec = 'PACKAGE COMPARE_PKG AS END;';
+  const body = 'PACKAGE BODY COMPARE_PKG AS x NUMBER := 2; END;';
+  const draft = body.replace(':= 2', ':= 3');
+  setEdits(editKey('local', object), { spec, body: draft, part: 'body', original: { spec, body }, baseline: { spec, body } });
+  t.mock.method(api, 'source', async () => ({ name: object, type: 'PACKAGE', source: spec, bodySource: body }));
+  t.mock.method(api, 'packagePresence', async () => ({ peers: [] }));
+  const history = t.mock.method(api, 'versionsOf', async (_id: string, name: string, type: string) => ({
+    name, type, connKey: 'local', engine: 'oracle',
+    versions: (type === 'PACKAGE' ? [spec] : [body.replace(':= 2', ':= 1'), body]).map((source, index) => ({ version: index + 1, at: '2026-12-02T12:00:00Z', action: 'REPLACE', hash: String(index), source })),
+  }));
+  const studio = { activeConnId: 'local', accessRole: 'Developer', connections: [{ id: 'local', live: true, user: 'APP' }], setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div'); browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  await act(async () => root.render(<StudioSnapshot value={studio}><ObjectEditor object={object} tabId="compare" /></StudioSnapshot>));
+  const button = host.querySelector('button[aria-label="Compare Versions"]');
+  assert.ok(button);
+  assert.equal(button.textContent, '');
+  await act(async () => button.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
+
+  const dialog = host.querySelector('[role="dialog"]')!;
+  assert.deepEqual(history.mock.calls[0].arguments, ['local', object, 'PACKAGE BODY']);
+  assert.match(dialog.textContent!, /Base v1.*Selected v2/);
+  assert.doesNotMatch(dialog.textContent!, /:= 3/);
+  const component = dialog.querySelector('select[data-dialog-autofocus]') as unknown as HTMLSelectElement;
+  assert.equal(component.value, 'body');
+  await act(async () => {
+    component.value = 'spec';
+    component.dispatchEvent(new browser.Event('change', { bubbles: true }) as unknown as Event);
+  });
+  assert.deepEqual(history.mock.calls[1].arguments, ['local', object, 'PACKAGE']);
+  assert.match(dialog.querySelector('pre')!.textContent!, /PACKAGE COMPARE_PKG AS END;/);
+
+  await act(async () => dialog.querySelector('[aria-label="Close dialog"]')!.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
+  assert.equal(host.querySelector('[role="dialog"]'), null);
+  assert.equal(host.querySelector('textarea')!.value, draft);
+  assert.equal(browser.document.activeElement, button);
 });
 
 test('legacy foreign-source tabs remain read-only and refresh using the resolved owner', async t => {
