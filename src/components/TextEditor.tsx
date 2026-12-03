@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { AlignLeft, Braces, Columns3, Redo2, Save, Search, Undo2 } from "lucide-react";
 import { Compartment, countColumn, EditorSelection, EditorState, type Text } from "@codemirror/state";
 import {
@@ -167,13 +167,20 @@ export default function TextEditor({ tab, active }: { tab: Tab; active: boolean 
     toast("success", "Downloaded " + name);
   };
 
-  return <div className="flex h-full min-h-0 flex-col bg-panel" onKeyDown={event => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
-      event.preventDefault();
-      event.stopPropagation();
-      save();
-    }
-  }}>
+  const saveActiveDocument = useEffectEvent(save);
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        saveActiveDocument();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active]);
+
+  return <div className="flex h-full min-h-0 flex-col bg-panel">
     <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-bdr p-2">
       <Btn aria-label="Save text file" title="Download a copy (Ctrl+S)" onClick={save}><Save size={14} /> Save</Btn>
       <Btn variant="toolbar" title="Undo" onClick={() => { if (editor.current) undo(editor.current); }}><Undo2 size={14} /></Btn>

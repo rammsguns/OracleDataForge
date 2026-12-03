@@ -56,3 +56,35 @@ test("text editor formats JSON, tracks unsaved edits through undo, and handles s
   assert.equal(view.state.doc.toString(), "a    =1\nname =2\noutside=3");
   assert.ok(host.querySelector('[role="status"]')?.textContent);
 });
+
+test("only the active text tab handles save shortcuts from outside the editor", async t => {
+  const downloads: string[] = [];
+  t.mock.method(browser.HTMLAnchorElement.prototype, "click", function (this: InstanceType<typeof browser.HTMLAnchorElement>) {
+    downloads.push(this.download);
+  });
+  const store = { setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement("div");
+  const outside = browser.document.createElement("button");
+  browser.document.body.append(host, outside);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); outside.remove(); });
+  const render = (activeId: string) => act(async () => root.render(
+    <StudioSnapshot value={store}>
+      <TextEditor tab={{ id: "first", title: "First", kind: "text" }} active={activeId === "first"} />
+      <TextEditor tab={{ id: "second", title: "Second", kind: "text" }} active={activeId === "second"} />
+    </StudioSnapshot>,
+  ));
+  const shortcut = async (modifier: "ctrlKey" | "metaKey") => {
+    outside.focus();
+    const event = new browser.KeyboardEvent("keydown", { key: "s", [modifier]: true, bubbles: true, cancelable: true });
+    await act(async () => { outside.dispatchEvent(event); });
+    return event.defaultPrevented;
+  };
+  await render("first");
+  assert.equal(await shortcut("ctrlKey"), true);
+  await render("second");
+  assert.equal(await shortcut("metaKey"), true);
+  await render("worksheet");
+  assert.equal(await shortcut("ctrlKey"), false);
+  assert.deepEqual(downloads, ["First.txt", "Second.txt"]);
+});

@@ -125,10 +125,12 @@ function Shell() {
       if (k === "b") {
         e.preventDefault();
         st.toggleSidebar();
-      } else if (k === "s" && !textTab) {
+      } else if (k === "s") {
         e.preventDefault();
-        download("worksheet.sql", st.sql);
-        st.toast("success", "Script saved as worksheet.sql");
+        if (!textTab) {
+          download("worksheet.sql", st.sql);
+          st.toast("success", "Script saved as worksheet.sql");
+        }
       } else if (k === "t") {
         e.preventDefault();
         st.openTab("worksheet", `Worksheet ${Date.now() % 100}`, `ws-${Date.now()}`);
