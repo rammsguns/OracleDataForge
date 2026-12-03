@@ -187,6 +187,8 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.14 — 2026-12-02</div>
+              <p className="mt-1 mb-2">Open and edit local text files in workspace tabs, format or minify JSON, align text by separator, and select rectangular blocks of text.</p>
               <div className="font-mono text-accenthi">1.4.13 — 2026-12-02</div>
               <p className="mt-1 mb-2">Compare large package versions side by side, jump between changes, and open saved specification or body comparisons from the package editor.</p>
               <div className="font-mono text-accenthi">1.4.12 — 2026-12-02</div>

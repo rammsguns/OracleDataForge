@@ -103,6 +103,17 @@ function Shell() {
   const sRef = useRef(s);
   sRef.current = s;
 
+  const hasUnsavedText = s.tabs.some(tab => tab.kind === "text" && tab.dirty);
+  useEffect(() => {
+    if (!hasUnsavedText) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasUnsavedText]);
+
   // global keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -110,20 +121,21 @@ function Shell() {
       if (!(e.ctrlKey || e.metaKey)) return;
       const k = e.key.toLowerCase();
       const inEditor = (e.target as HTMLElement)?.tagName === "TEXTAREA";
+      const textTab = st.tabs.find(tab => tab.id === st.activeTabId)?.kind === "text";
       if (k === "b") {
         e.preventDefault();
         st.toggleSidebar();
-      } else if (k === "s") {
+      } else if (k === "s" && !textTab) {
         e.preventDefault();
         download("worksheet.sql", st.sql);
         st.toast("success", "Script saved as worksheet.sql");
       } else if (k === "t") {
         e.preventDefault();
         st.openTab("worksheet", `Worksheet ${Date.now() % 100}`, `ws-${Date.now()}`);
-      } else if (k === "f" && e.shiftKey) {
+      } else if (k === "f" && e.shiftKey && !textTab) {
         e.preventDefault();
         st.doFormat();
-      } else if (k === "enter" && !inEditor) {
+      } else if (k === "enter" && !inEditor && !textTab) {
         e.preventDefault();
         st.runSql();
       }
