@@ -205,6 +205,17 @@ kbd {
 }
 .horizontal-scrollbar input:disabled { opacity: .4; cursor: default; }
 .worksheet-sql-input { overflow-x: hidden; overflow-y: auto; }
+[data-worksheet-mark] {
+  background-color: color-mix(in srgb, var(--worksheet-mark-color) 35%, transparent);
+  box-shadow: inset 0 -1px var(--worksheet-mark-color);
+}
+[data-worksheet-find]:not([data-worksheet-mark]) {
+  background-color: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+[data-worksheet-find="active"] {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
 /* Scale existing text utilities without changing their visual hierarchy. */
 [class~="text-[9px]"] { font-size: calc(9px * var(--app-font-scale, 1)); }
 [class~="text-[9.5px]"] { font-size: calc(9.5px * var(--app-font-scale, 1)); }
