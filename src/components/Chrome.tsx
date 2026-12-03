@@ -187,6 +187,8 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.18 — 2026-12-03</div>
+              <p className="mt-1 mb-2">Package tests now keep fetching Oracle cursor results after short batches, up to the selected row limit. The default is 5,000 rows per cursor, with options up to 100,000.</p>
               <div className="font-mono text-accenthi">1.4.17 — 2026-12-03</div>
               <p className="mt-1 mb-2">Open Sync Spec from the package editor toolbar to preview and add missing routine declarations. The editor refreshes the source and compiler diagnostics after saving.</p>
               <div className="font-mono text-accenthi">1.4.16 — 2026-12-03</div>
