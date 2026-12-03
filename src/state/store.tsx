@@ -25,6 +25,7 @@ import { discardTableBuffer } from "../utils/tableBuffers";
 import { discardDataPreview } from "../utils/dataBrowserCache";
 import { destructiveCheck, formatSql, isReadOnlySql } from "../utils/sql";
 import { useFontSizePreference } from "../utils/useFontSizePreference";
+import { EMPTY_WORKSHEET_FIND, type WorksheetFindState } from "../utils/worksheetMarks";
 
 export interface ConfirmState {
   title: string;
@@ -96,6 +97,8 @@ interface Store {
   sql: string;
   setSql: (s: string) => void;
   setSqlSelection: (start: number, end: number) => void;
+  worksheetFind: WorksheetFindState;
+  setWorksheetFind: (find: WorksheetFindState) => void;
   running: boolean;
   autoCommit: boolean;
   transactionBusy: boolean;
@@ -327,13 +330,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [appFontSize, setAppFontSize] = useFontSizePreference("dataforge-app-font-size", 13);
   const [worksheetSql, setWorksheetSql] = useState<Record<string, string>>(initialWorksheets.sql);
   const worksheetSnapshot = useRef("");
-  worksheetSnapshot.current = JSON.stringify({
+  worksheetSnapshot.current = useMemo(() => JSON.stringify({
     version: 1,
     activeId: activeTabId,
     tabs: tabs.filter((tab) => tab.kind === "worksheet").map((tab) => ({
       id: tab.id, title: tab.title, payload: tab.payload, connectionId: tab.connectionId, sql: worksheetSql[tab.id] ?? "",
     })),
-  });
+  }), [activeTabId, tabs, worksheetSql]);
   const saveWorksheets = useCallback(() => {
     try {
       localStorage.setItem(WORKSHEET_STORAGE_KEY, worksheetSnapshot.current);
@@ -362,6 +365,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const worksheetIdRef = useRef(worksheetId);
   worksheetIdRef.current = worksheetId;
   const sql = worksheetSql[worksheetId] ?? "";
+  // Find and its marks belong to the open tab and are kept out of the autosave snapshot.
+  const [worksheetFindById, setWorksheetFindById] = useState<Record<string, WorksheetFindState>>({});
+  const worksheetFind = worksheetFindById[worksheetId] ?? EMPTY_WORKSHEET_FIND;
+  const setWorksheetFind = useCallback((find: WorksheetFindState) => {
+    setWorksheetFindById(previous => ({ ...previous, [worksheetId]: find }));
+  }, [worksheetId]);
   const setSql = useCallback((next: string | ((previous: string) => string)) => {
     const id = worksheetIdRef.current;
     setWorksheetSql((previous) => ({
@@ -557,6 +566,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       delete next[id];
       return next;
     };
+    setWorksheetFindById(without);
     setResults(without);
     setPlans(without);
     setPlanVisibles(without);
@@ -1100,6 +1110,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       groupRefresh,
       sql,
       setSql,
+      worksheetFind,
+      setWorksheetFind,
       running,
       autoCommit,
       transactionBusy,
@@ -1143,7 +1155,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       editDataRequest,
       setEditDataRequest,
     }),
-    [recentConnectionIds, appFontSize, setAppFontSize, reopenWorksheets, worksheetMenuFontSize, setWorksheetMenuFontSize, worksheetSaveError, getTransactionId, isAutoCommit, changeTableRow, autoCommit, transactionBusy, toggleAutoCommit, finishTransaction, accessRole, session, refreshSession, theme, sidebarOpen, connections, addConnection, updateConnection, reportConnectionError, captureConnectionStatus, removeConnection, disconnectConn, disconnectAll, reconnectConn, editingConn, activeConnId, tabs, activeTabId, openTab, closeTab, setTabDirty, bumpSchema, refreshGroups, groupRefresh, sql, running, result, runSql, doFormat, planVisible, plan, planLoading, runExplain, schemaBump, history, toggleFavorite, clearHistory, insertSql, openSqlWorksheet, toasts, toast, dismissToast, confirm, wizardOpen, importOpen, exportConnsOpen, importConnsOpen, refreshConnections, selectedObject, editDataRequest]
+    [recentConnectionIds, appFontSize, setAppFontSize, reopenWorksheets, worksheetMenuFontSize, setWorksheetMenuFontSize, worksheetSaveError, getTransactionId, isAutoCommit, changeTableRow, autoCommit, transactionBusy, toggleAutoCommit, finishTransaction, accessRole, session, refreshSession, theme, sidebarOpen, connections, addConnection, updateConnection, reportConnectionError, captureConnectionStatus, removeConnection, disconnectConn, disconnectAll, reconnectConn, editingConn, activeConnId, tabs, activeTabId, openTab, closeTab, setTabDirty, bumpSchema, refreshGroups, groupRefresh, sql, worksheetFind, setWorksheetFind, running, result, runSql, doFormat, planVisible, plan, planLoading, runExplain, schemaBump, history, toggleFavorite, clearHistory, insertSql, openSqlWorksheet, toasts, toast, dismissToast, confirm, wizardOpen, importOpen, exportConnsOpen, importConnsOpen, refreshConnections, selectedObject, editDataRequest]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
