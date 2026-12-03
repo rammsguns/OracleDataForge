@@ -35,7 +35,9 @@ export default function DataBrowser({ table }: { table: string }) {
   const [mode, setMode] = useState<"view" | "edit">(() => getDataMode(cacheKey));
   useEffect(() => setDataMode(cacheKey, mode), [cacheKey, mode]);
   const conn = s.connections.find((c) => c.id === s.activeConnId);
-  const metadataConnId = conn?.engine === "oracle" && s.accessRole !== "Analyst" ? conn.id : undefined;
+  const metadataConnId = conn?.engine === "oracle" && conn.live && conn.status === "connected" && s.accessRole !== "Analyst"
+    ? conn.id
+    : undefined;
   const [objectProperties, setObjectProperties] = useState<{ key: string; details: ObjectProperties } | null>(null);
   useEffect(() => {
     if (!metadataConnId) return;

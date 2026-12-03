@@ -482,7 +482,7 @@ test("object details keep statistics, trigger state and compiler messages scoped
   const conn = { execute: async (sql: string, binds: Record<string, unknown>) => {
     calls.push(binds);
     if (sql.includes("FROM all_tables")) return { rows: [{ NUM_ROWS: 0, LAST_ANALYZED: "2026-12-01 13:00:00" }] };
-    if (sql.includes("FROM sys.all_errors")) {
+    if (sql.includes("FROM sys.dba_errors")) {
       return { rows: [{ ERROR_COUNT: binds.kind === "PACKAGE BODY" ? 2 : 0, WARNING_COUNT: 1 }] };
     }
     if (sql.includes("FROM all_triggers")) {
@@ -511,23 +511,22 @@ test("object details keep statistics, trigger state and compiler messages scoped
 test("compiler diagnostics fall back to owner-scoped Oracle catalog views", async () => {
   const { withObjectDetails } = await import("./objectProperties.ts");
   const properties = { owner: "APP", type: "PACKAGE BODY", status: "INVALID", objectId: 7, created: null, lastDdlTime: null };
-  for (const readableView of ["user_errors", "dba_errors", undefined]) {
+  for (const readableView of ["dba_errors", "all_errors", "user_errors", undefined]) {
     const queried: string[] = [];
     const conn = { execute: async (sql: string, binds: Record<string, unknown>) => {
       assert.deepEqual(binds, { owner: "APP", name: "PKG", kind: "PACKAGE BODY" });
       const view = sql.match(/FROM sys\.(\w+)/)?.[1];
       assert.ok(view);
       queried.push(view);
-      if (view === "user_errors") {
-        assert.match(sql, /WHERE USER = :owner/);
-        if (readableView === "dba_errors") return { rows: [] };
-      }
+      if (view === "user_errors") assert.match(sql, /WHERE USER = :owner/);
       if (view === readableView) return { rows: [{ ERROR_COUNT: 3, WARNING_COUNT: 0 }] };
+      // This connection could also read ALL_ERRORS, but it hides the foreign body.
+      if (view === "all_errors" && readableView === "dba_errors") return { rows: [{ ERROR_COUNT: 0, WARNING_COUNT: 0 }] };
       throw new Error("ORA-00942: table or view does not exist");
     } } as unknown as oracledb.Connection;
     const result = await withObjectDetails(conn, "PKG", properties);
-    assert.deepEqual(queried, readableView === "user_errors"
-      ? ["all_errors", "user_errors"] : ["all_errors", "user_errors", "dba_errors"]);
+    const fallbackOrder = ["dba_errors", "all_errors", "user_errors"];
+    assert.deepEqual(queried, fallbackOrder.slice(0, readableView ? fallbackOrder.indexOf(readableView) + 1 : undefined));
     assert.deepEqual(result.compilerDiagnostics, readableView ? { errors: 3, warnings: 0 } : undefined);
   }
 });

@@ -72,13 +72,14 @@ export async function withObjectDetails(
       const counts = `SELECT COUNT(CASE WHEN attribute = 'ERROR' THEN 1 END) AS error_count,
         COUNT(CASE WHEN attribute = 'WARNING' THEN 1 END) AS warning_count`;
       const binds = { owner, name, kind: type };
+      // Catalog access can expose a body in DBA_ERRORS that ALL_ERRORS filters out.
       const diagnostics = (await rows(`${counts}
-        FROM sys.all_errors WHERE owner = :owner AND name = :name AND type = :kind`, binds))?.[0]
+        FROM sys.dba_errors WHERE owner = :owner AND name = :name AND type = :kind`, binds))?.[0]
+        ?? (await rows(`${counts}
+          FROM sys.all_errors WHERE owner = :owner AND name = :name AND type = :kind`, binds))?.[0]
         ?? (await rows(`SELECT error_count, warning_count FROM (
           ${counts} FROM sys.user_errors WHERE name = :name AND type = :kind
-        ) WHERE USER = :owner`, binds))?.[0]
-        ?? (await rows(`${counts}
-          FROM sys.dba_errors WHERE owner = :owner AND name = :name AND type = :kind`, binds))?.[0];
+        ) WHERE USER = :owner`, binds))?.[0];
       return diagnostics ? {
         ...properties,
         compilerDiagnostics: { errors: Number(diagnostics.ERROR_COUNT), warnings: Number(diagnostics.WARNING_COUNT) },

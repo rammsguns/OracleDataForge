@@ -229,9 +229,18 @@ export default function TableDesigner({ table, tabId }: { table: string; tabId: 
     setStatsLoading(true);
     api
       .tableStats(connId, table)
-      .then((st) => { if (!cancelled) setStats(st); })
-      .catch(() => { if (!cancelled) setStats(null); })
-      .finally(() => { if (!cancelled) setStatsLoading(false); });
+      .then(
+        (result) => {
+          if (cancelled) return;
+          setStats(result);
+          setStatsLoading(false);
+        },
+        () => {
+          if (cancelled) return;
+          setStats(null);
+          setStatsLoading(false);
+        },
+      );
     return () => { cancelled = true; };
   }, [view, stats, connId, table]);
 
@@ -423,13 +432,14 @@ export default function TableDesigner({ table, tabId }: { table: string; tabId: 
   const loadStats = async () => {
     if (!connId) return;
     setStatsLoading(true);
-    try {
-      setStats(await api.tableStats(connId, table));
-    } catch {
-      setStats(null);
-    } finally {
-      setStatsLoading(false);
+    const [statistics, metadata] = await Promise.allSettled([api.tableStats(connId, table), refreshMeta()]);
+    setStats(statistics.status === "fulfilled" ? statistics.value : null);
+    if (metadata.status === "rejected") {
+      setRefMeta((current) => current?.properties
+        ? { ...current, properties: { ...current.properties, tableStatistics: undefined } }
+        : current);
     }
+    setStatsLoading(false);
   };
 
   // DBMS_STATS action (gather/delete/lock/unlock) — confirm → run → reload stats

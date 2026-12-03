@@ -379,3 +379,70 @@ test('table statistics preserve a zero estimate and trigger state is shown separ
   assert.match(host.textContent!, /StatusVALID.*Trigger stateDISABLED.*Firing eventINSERT OR UPDATE.*Trigger targetAPP.SALES/);
   assert.doesNotMatch(host.textContent!, /Estimated row count/);
 });
+
+test('the Data Browser stops requesting and showing metadata on disconnect', async t => {
+  const { default: DataBrowser } = await import('./DataBrowser');
+  t.mock.method(api, 'query', async () => ({ columns: [], rows: [] }));
+  const properties = t.mock.method(api, 'relationProperties', async () => ({
+    owner: 'APP', type: 'TABLE', status: 'VALID', objectId: 12, created: null, lastDdlTime: null,
+  }));
+  const connection = { id: 'browser-details', engine: 'oracle', live: true, status: 'connected' };
+  const studio = { activeConnId: connection.id, accessRole: 'Viewer', connections: [connection], schemaBump: 0 } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div'); browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  const render = async (value: typeof studio) => act(async () =>
+    root.render(<StudioSnapshot value={value}><DataBrowser table="DETAILS_TABLE" /></StudioSnapshot>));
+
+  await render(studio);
+  assert.equal(properties.mock.callCount(), 1);
+  assert.ok(host.querySelector('[aria-label="Object details"]'));
+  await render({ ...studio, connections: [{ ...studio.connections[0], status: 'idle' }], schemaBump: 1 });
+  assert.equal(properties.mock.callCount(), 1);
+  assert.equal(host.querySelector('[aria-label="Object details"]'), null);
+});
+
+test('the Table Designer refreshes the object bar after deleting optimizer statistics', async t => {
+  const { default: TableDesigner } = await import('./TableDesigner');
+  const table = 'DESIGNER_DETAILS';
+  let estimatedRows: number | null = 17;
+  let lastAnalyzed: string | null = '2026-12-01 13:00:00';
+  t.mock.method(api, 'tableMeta', async () => ({
+    name: table, engine: 'oracle', exists: true, columns: [], primaryKey: null, tableComment: null, indexes: [], constraints: [],
+    properties: { owner: 'APP', type: 'TABLE', status: 'VALID', objectId: 12, created: null, lastDdlTime: null,
+      tableStatistics: { estimatedRows, lastAnalyzed } },
+  }));
+  t.mock.method(api, 'tableStats', async () => ({
+    table: { numRows: estimatedRows, blocks: null, avgRowLen: null, lastAnalyzed, stale: false, locked: false },
+    columns: [], indexes: [],
+  }));
+  const action = t.mock.method(api, 'tableStatsAction', async () => {
+    estimatedRows = null;
+    lastAnalyzed = null;
+  });
+  let confirm: (() => void | Promise<void>) | undefined;
+  const connection = { id: 'designer-details', engine: 'oracle', live: true, status: 'connected' };
+  const studio = {
+    activeConnId: connection.id, connections: [connection], accessRole: 'Developer',
+    askConfirm: ({ onConfirm }: { onConfirm: typeof confirm }) => { confirm = onConfirm; },
+    setTabDirty: () => {}, bumpSchema: () => {}, toast: () => {},
+  } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div'); browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  await act(async () => root.render(<StudioSnapshot value={studio}><TableDesigner table={table} tabId="designer-details" /></StudioSnapshot>));
+
+  const details = () => host.querySelector('[aria-label="Object details"]')!.textContent!;
+  assert.match(details(), /Estimated row count17.*Last analyzed2026-12-01 1:00:00 PM/);
+  const stats = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Statistics');
+  assert.ok(stats);
+  await act(async () => stats.click());
+  const remove = [...host.querySelectorAll('button')].find(button => button.title === 'Delete statistics');
+  assert.ok(remove);
+  assert.equal(remove.disabled, false);
+  await act(async () => remove.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
+  assert.ok(confirm);
+  await act(async () => { await confirm!(); });
+  assert.equal(action.mock.callCount(), 1);
+  assert.match(details(), /Estimated row countNo statistics.*Last analyzedNo statistics/);
+});
