@@ -1,6 +1,6 @@
 import { parseOwnedObject } from "../utils/ownedObject";
 import { useEffect, useRef, useState } from "react";
-import { Bot, CheckCircle2, CircleAlert, Copy, Download, FileCode2, GitCompareArrows, Hammer, Info, Lightbulb, Loader2, Package, PenLine, Play, RefreshCw, Search } from "lucide-react";
+import { Bot, CheckCircle2, CircleAlert, Copy, Download, FileCode2, FileSymlink, GitCompareArrows, Hammer, Info, Lightbulb, Loader2, Package, PenLine, Play, RefreshCw, Search } from "lucide-react";
 import { useStudio } from "../state/store";
 import { api, type ObjectSource, type PackagePeer } from "../utils/api";
 import CodeEditor, { type CodeEditorHandle } from "./CodeEditor";
@@ -9,6 +9,7 @@ import { editKey, getEdits, setEdits } from "../utils/editBuffers";
 import { hintForError } from "../utils/plsqlHints";
 import { Btn, Badge, Spinner, ToolbarSep, Modal } from "./ui";
 import PackageExport from "./PackageExport";
+import PackageSyncDialog from "./PackageSyncDialog";
 import ObjectDetailsBar, { formatMaterializedViewRefreshDate, formatObjectDate } from "./ObjectDetailsBar";
 import VersionHistory from "./VersionHistory";
 import AiAssistant from "./AiAssistant";
@@ -107,6 +108,8 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   const [loaded, setLoaded] = useState(false);
   const [inlineAi, setInlineAi] = useState<{ task: AiTask; selection: number } | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [syncSpecOpen, setSyncSpecOpen] = useState(false);
+  const syncSpecButton = useRef<HTMLButtonElement>(null);
   const [historyPart, setHistoryPart] = useState<"spec" | "body" | null>(null);
   const compareButton = useRef<HTMLButtonElement>(null);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
@@ -230,7 +233,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
     };
   }, [connId, src?.name, src?.type, loaded, editorId, owner, src?.owner]);
   useEffect(() => { heartbeatRef.current?.(); }, [dirty, part]);
-  const reloadSource = async () => {
+  const reloadSource = async (announce = true) => {
     if (compiling || refreshing || propertiesLoading) return;
     setRefreshing(true);
     try {
@@ -253,7 +256,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
       setPanel(null);
       setActiveErr(null);
       setHintIdx(null);
-      s.toast("success", `${object} source refreshed from the database`);
+      if (announce) s.toast("success", `${object} source refreshed from the database`);
     } catch (e) {
       if (mounted.current) s.toast("error", `Refresh failed: ${(e as Error).message}`);
     } finally {
@@ -261,7 +264,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
     }
   };
   const refreshSource = () => {
-    if (compiling || refreshing || propertiesLoading) return;
+    if (compiling || refreshing || propertiesLoading || syncSpecOpen) return;
     if (dirty) {
       s.askConfirm({
         title: `Refresh ${object} source?`,
@@ -300,6 +303,10 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   const fullAccess = s.accessRole === "Administrator" || s.accessRole === "Developer";
   const canWrite = !owner && !src?.owner && fullAccess;
   const editable = canWrite && !conn?.readOnly && !!type && EDITABLE.has(type) && !systemObject;
+  const syncSpecBlock = !hasBody ? "A package body is required"
+    : dirty ? "Save or discard your edits before syncing the spec"
+    : conn?.status !== "connected" ? "Connect to the database to sync the spec"
+    : undefined;
   const effType = type ? (showingBody ? `${type} BODY` : type) : null;
   const details = properties?.find((item) => item.type === effType);
 
@@ -399,7 +406,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
 
   /** Compiling overwrites the object that is live in the database — name it before running it. */
   const compile = (parts: ("spec" | "body")[]) => {
-    if (!type || compiling || refreshing || propertiesLoading) return;
+    if (!type || compiling || refreshing || propertiesLoading || syncSpecOpen) return;
     const what =
       parts.length > 1 ? `${type} ${object} (spec and body)` : parts[0] === "body" ? `${type} BODY ${object}` : `${type} ${object}`;
     s.askConfirm({
@@ -479,6 +486,19 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
               {fullAccess && <Btn variant="toolbar" ref={compareButton} onClick={() => setHistoryPart(showingBody ? "body" : "spec")} title="Compare Versions">
                 <GitCompareArrows size={15} aria-hidden="true" />
               </Btn>}
+              {editable && (
+                <span className="inline-flex" title={syncSpecBlock}>
+                  <Btn
+                    variant="toolbar"
+                    ref={syncSpecButton}
+                    title="Sync Spec"
+                    disabled={!!syncSpecBlock || compiling || refreshing || propertiesLoading || syncSpecOpen}
+                    onClick={() => setSyncSpecOpen(true)}
+                  >
+                    <FileSymlink size={15} aria-hidden="true" />
+                  </Btn>
+                </span>
+              )}
               <Btn variant="toolbar" onClick={() => setExportOpen(true)} title="Export package specification and body">
                 <Download size={15} /> Export
               </Btn>
@@ -590,7 +610,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
             ref={editorRef}
             value={text}
             onChange={onEdit}
-            readOnly={!editable || refreshing}
+            readOnly={!editable || refreshing || syncSpecOpen}
             errorLine={activeErr && activeErr.part === (showingBody ? "body" : "spec") ? activeErr.line : null}
             onCompile={editable ? () => compile([showingBody ? "body" : "spec"]) : undefined}
             ariaLabel={`${effType ?? "Object"} ${object} source`}
@@ -720,6 +740,15 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
       )}
       {exportOpen && (
         <PackageExport object={object} spec={spec} body={hasBody ? body : null} dirty={dirty} onClose={() => setExportOpen(false)} />
+      )}
+      {syncSpecOpen && src && (
+        <PackageSyncDialog connId={connId} name={src.name} onClose={() => {
+          setSyncSpecOpen(false);
+          requestAnimationFrame(() => syncSpecButton.current?.focus());
+        }} onDone={async () => {
+          s.bumpSchema();
+          if (mounted.current) await reloadSource(false);
+        }} />
       )}
       {fullAccess && historyPart && (
         <Modal title={`Compare Versions — ${historyOwner ? `${historyOwner}.` : ""}${object}`} width={1280} onClose={() => {
