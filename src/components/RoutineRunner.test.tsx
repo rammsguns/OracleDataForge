@@ -126,7 +126,8 @@ test("package cursor controls sort, filter, inspect and copy loaded rows indepen
     ok: true, member: member.name, source: "form", durationMs: 1,
     outParams: [], dbmsOutput: [], error: null, block: "BEGIN NULL; END;",
     cursors: [
-      { name: "P_ORDERS", columns: ["TOTAL", "CUSTOMER"], rows: [[10, "Alice"], [2.34567, "Alice"], [4, "Bob"], [null, "Alice"]], truncated: false },
+      { name: "P_ORDERS", columns: ["TOTAL", "CUSTOMER", "CUSTOMER", "CUSTOMER_2"],
+        rows: [[10, "Alice", 101, "A"], [2.34567, "Alice", 102, "B"], [4, "Bob", 103, "C"], [null, "Alice", 104, "D"]], truncated: false },
       { name: "P_ARCHIVED", columns: ["CUSTOMER"], rows: [["Carol"]], truncated: false },
     ],
   }));
@@ -149,16 +150,21 @@ test("package cursor controls sort, filter, inspect and copy loaded rows indepen
   assert.ok(orders.textContent!.includes("3 rows (filtered from 4)"));
   assert.equal(archived.querySelector("tbody td:nth-child(2)")?.textContent, "Carol");
 
-  await click('[title="Show / hide columns"]');
+  const columnsButton = '[title="Show / hide columns"]';
+  assert.equal(orders.querySelector(columnsButton)?.getAttribute("aria-expanded"), "false");
+  await click(columnsButton);
+  assert.equal(orders.querySelector(columnsButton)?.getAttribute("aria-expanded"), "true");
   await act(async () => [...orders.querySelectorAll("label")].find(label => label.textContent?.trim() === "CUSTOMER")!.click());
-  assert.equal(orders.querySelector('[aria-label="Sort by CUSTOMER"]'), null);
+  assert.equal(orders.querySelectorAll('[aria-label="Sort by CUSTOMER"]').length, 1);
+  await click(columnsButton);
+  assert.equal(orders.querySelector(columnsButton)?.getAttribute("aria-expanded"), "false");
   await click('[aria-label="View details for row 1"]');
   assert.match(host.querySelector('[role="dialog"]')!.textContent!, /Alice/);
   await click('[title="Copy all filtered result rows as JSON"]');
   assert.deepEqual(JSON.parse(copy.mock.calls[0].arguments[0]), [
-    { TOTAL: 10, CUSTOMER: "Alice" },
-    { TOTAL: 2.34567, CUSTOMER: "Alice" },
-    { TOTAL: null, CUSTOMER: "Alice" },
+    { TOTAL: 10, CUSTOMER: "Alice", CUSTOMER_3: 101, CUSTOMER_2: "A" },
+    { TOTAL: 2.34567, CUSTOMER: "Alice", CUSTOMER_3: 102, CUSTOMER_2: "B" },
+    { TOTAL: null, CUSTOMER: "Alice", CUSTOMER_3: 104, CUSTOMER_2: "D" },
   ]);
   assert.equal(run.mock.callCount(), 1);
 });

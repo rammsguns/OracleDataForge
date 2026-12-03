@@ -86,7 +86,23 @@ export function toCsv(columns: string[], rows: CellValue[][]): string {
 }
 
 export function toJson(columns: string[], rows: CellValue[][]): string {
-  return JSON.stringify(rows.map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i]]))), null, 2);
+  // Keep the first occurrence of each label and reserve original labels for later columns.
+  const reserved = new Set(columns);
+  const nextSuffix = new Map<string, number>();
+  const keys = columns.map((column) => {
+    const next = nextSuffix.get(column);
+    if (next === undefined) {
+      nextSuffix.set(column, 2);
+      return column;
+    }
+    let suffix = next;
+    while (reserved.has(`${column}_${suffix}`)) suffix++;
+    const key = `${column}_${suffix}`;
+    reserved.add(key);
+    nextSuffix.set(column, suffix + 1);
+    return key;
+  });
+  return JSON.stringify(rows.map((row) => Object.fromEntries(keys.map((key, i) => [key, row[i]]))), null, 2);
 }
 
 /** Export raw result values, independently of grid pagination and formatting. */
