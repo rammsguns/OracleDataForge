@@ -92,6 +92,7 @@ export type TabKind =
   | "ai"
   | "worksheet"
   | "text"
+  | "text-compare"
   | "data"
   | "object"
   | "run"

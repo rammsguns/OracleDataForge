@@ -46,7 +46,7 @@ test("menus launch tools and close after a command; toolbar opens a distinct wor
   assert.match(String(calls[1][2]), /^ws-/);
 });
 
-test("viewer and analyst menus cannot invoke restricted tools", async t => {
+test("viewer and analyst menus can launch Text Compare but cannot invoke restricted tools", async t => {
   for (const role of ["Viewer", "Analyst"]) {
     const { host, calls, click } = await setup(t, role);
     await click("Tools");
@@ -54,6 +54,8 @@ test("viewer and analyst menus cannot invoke restricted tools", async t => {
     assert.equal(sessions.disabled, true);
     await act(async () => sessions.click());
     assert.deepEqual(calls, []);
+    await click("Text Compare");
+    assert.deepEqual(calls, [["text-compare", "Text Compare"]]);
     assert.equal(host.querySelector<HappyButton>('[aria-label="New Connection"]')?.disabled, true);
     if (role === "Analyst") assert.equal(host.querySelector<HappyButton>('[aria-label="New SQL Worksheet"]')?.disabled, true);
   }
