@@ -69,23 +69,32 @@ export default function SqlEditor({
     color: mark.color, matches: worksheetMatches(value, mark.text, mark.mode),
   })), [marks, value]);
   const activeIndex = navigation?.matches === matches ? navigation.index : -1;
-  const [viewport, setViewport] = useState({ top: 0, left: 0, height: 0, width: 0, cellWidth: editor.fontSize * 0.6 });
+  const [viewport, setViewport] = useState({ top: 0, left: 0, height: 0, width: 0, cellWidth: editor.fontSize * 0.6, font: "" });
   const captureViewport = useCallback(() => {
     const ta = taRef.current;
     if (!ta) return;
-    const width = measureRef.current?.getBoundingClientRect().width;
+    const sample = measureRef.current;
+    const width = sample?.getBoundingClientRect().width;
+    const font = sample ? `${editor.fontSize}px ${window.getComputedStyle(sample).fontFamily}` : "";
     const next = { top: ta.scrollTop, left: ta.scrollLeft, height: ta.clientHeight, width: ta.clientWidth,
-      cellWidth: width ? width / 16 : editor.fontSize * 0.6 };
+      cellWidth: width ? width / 16 : editor.fontSize * 0.6, font };
     setViewport(prev => prev.top === next.top && prev.left === next.left && prev.height === next.height &&
-      prev.width === next.width && prev.cellWidth === next.cellWidth ? prev : next);
+      prev.width === next.width && prev.cellWidth === next.cellWidth && prev.font === font ? prev : next);
   }, [editor.fontSize]);
   const pendingScroll = useRef<typeof navigation>(undefined);
   const possibleDenseMarks = markedMatches.reduce((count, mark) => count + mark.matches.length, matches.length) > WORKSHEET_PAINT_BUDGET;
   const visibleTokens = windowed?.mid ?? tokens;
   const startOffset = windowed?.head.length ?? 0;
   const endOffset = value.length - (windowed?.tail.length ?? 0);
-  const viewportRanges = useMemo(() => possibleDenseMarks ? worksheetViewportRanges(lines, lineOffsets, LINE_H, viewport) : [],
-    [possibleDenseMarks, lines, lineOffsets, LINE_H, viewport]);
+  const measureText = useMemo(() => {
+    if (!possibleDenseMarks || !viewport.font) return undefined;
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) return undefined;
+    context.font = viewport.font;
+    return (text: string) => context.measureText(text).width;
+  }, [possibleDenseMarks, viewport.font]);
+  const viewportRanges = useMemo(() => possibleDenseMarks ? worksheetViewportRanges(lines, lineOffsets, LINE_H, viewport, measureText) : [],
+    [possibleDenseMarks, lines, lineOffsets, LINE_H, viewport, measureText]);
   const decorations = useMemo(() => worksheetDecorations(markedMatches, matches, activeIndex, startOffset, endOffset, viewportRanges),
     [markedMatches, matches, activeIndex, startOffset, endOffset, viewportRanges]);
 

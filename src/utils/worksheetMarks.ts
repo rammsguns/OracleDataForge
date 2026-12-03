@@ -44,7 +44,40 @@ export const WORKSHEET_PAINT_BUDGET = 4000;
 
 type Viewport = { top: number; left: number; width: number; height: number; cellWidth: number };
 
-export function worksheetViewportRanges(lines: string[], offsets: number[], lineHeight: number, viewport: Viewport): Match[] {
+function measuredColumns(line: string, left: number, right: number, cellWidth: number, measureText: (text: string) => number) {
+  const tabWidth = 2 * cellWidth;
+  const widthAt = (offset: number) => {
+    let width = 0;
+    const chunks = line.slice(0, offset).split("\t");
+    for (let i = 0; i < chunks.length; i++) {
+      if (i > 0) width = (Math.floor(width / tabWidth) + 1) * tabWidth;
+      width += measureText(chunks[i]);
+    }
+    return width;
+  };
+  const offsetAt = (target: number) => {
+    let start = 0;
+    let end = line.length;
+    while (start < end) {
+      const mid = (start + end) >>> 1;
+      if (widthAt(mid) < target) start = mid + 1;
+      else end = mid;
+    }
+    return start;
+  };
+  const lineWidth = widthAt(line.length);
+  if (lineWidth < left * cellWidth) return null;
+  let start = offsetAt(left * cellWidth);
+  let end = lineWidth < right * cellWidth ? line.length + 1 : offsetAt(right * cellWidth);
+  // Binary search uses UTF-16 offsets. Keep both halves of a surrogate pair together.
+  if (/[\uDC00-\uDFFF]/.test(line[start] ?? "")) start--;
+  if (/[\uDC00-\uDFFF]/.test(line[end] ?? "")) end++;
+  return { start, end };
+}
+
+export function worksheetViewportRanges(
+  lines: string[], offsets: number[], lineHeight: number, viewport: Viewport, measureText?: (text: string) => number,
+): Match[] {
   const first = Math.min(lines.length - 1, Math.max(0, Math.floor((viewport.top - 10) / lineHeight) - 1));
   const last = Math.min(lines.length - 1, first + Math.ceil((viewport.height || 240) / lineHeight) + 2);
   const left = Math.max(0, Math.floor((viewport.left - 12) / viewport.cellWidth) - 24);
@@ -57,7 +90,11 @@ export function worksheetViewportRanges(lines: string[], offsets: number[], line
     // Count tab stops in columns to keep matches visible on horizontally scrolled lines.
     let start = left;
     let end = right;
-    if (line.includes("\t")) {
+    if (measureText && /[^\x00-\x7f]/.test(line)) {
+      const measured = measuredColumns(line, left, right, viewport.cellWidth, measureText);
+      if (!measured) continue;
+      ({ start, end } = measured);
+    } else if (line.includes("\t")) {
       let column = 0;
       let index = 0;
       for (; index < line.length && column < left; index++) {

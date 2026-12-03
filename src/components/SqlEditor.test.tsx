@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import { Window } from "happy-dom";
 import { act } from "react";
+import { worksheetDecorations, worksheetMatches, worksheetViewportRanges } from "../utils/worksheetMarks";
 
 const browser = new Window({ url: "http://localhost" });
 for (const name of ["window", "document", "navigator", "HTMLElement", "ResizeObserver", "Event", "MouseEvent", "KeyboardEvent", "localStorage"] as const) {
@@ -152,4 +153,20 @@ test("repeating Find scrolls back to a single result on a long line", async t =>
   editor.scrollLeft = 0;
   await act(async () => next.click());
   assert.equal(editor.scrollLeft, matchScroll);
+});
+
+test("dense horizontal columns keep wide and combining Unicode matches in view", () => {
+  const measureText = (text: string) => {
+    let width = 0;
+    for (const character of text) width += character === "界" ? 16 : character === "\u0301" ? 0 : 8;
+    return width;
+  };
+  for (const [prefix, column] of [["界".repeat(1_000), 2_004], ["e\u0301".repeat(1_000), 1_004]] as const) {
+    const line = "-- " + prefix + "\t" + "a ".repeat(5_000);
+    const ranges = worksheetViewportRanges([line], [0], 20,
+      { top: 0, left: column * 8 + 12, width: 500, height: 200, cellWidth: 8 }, measureText);
+    const highlighted = worksheetDecorations([], worksheetMatches(line, "a"), -1, 0, line.length, ranges);
+    assert.equal(highlighted[0]?.start, line.indexOf("a"));
+    assert.ok(highlighted.length < 100);
+  }
 });
