@@ -23,7 +23,7 @@ test('package presence names viewers/editors; blocked saves retain edits and ori
   const newer = 'CREATE OR REPLACE PACKAGE TEST_PKG AS -- newer database code\nEND;';
   const key = editKey('test', 'TEST_PKG');
   setEdits(key, { spec: mine, body: '', part: 'spec', original: { spec: original, body: '' }, baseline: { spec: original, body: '' } });
-  t.mock.method(api, 'source', async () => ({ name: 'TEST_PKG', type: 'PACKAGE', source: newer }));
+  t.mock.method(api, 'source', async () => ({ name: 'TEST_PKG', type: 'PACKAGE', source: newer, bodySource: 'CREATE OR REPLACE PACKAGE BODY TEST_PKG AS END;' }));
   t.mock.method(api, 'packagePresence', async () => ({ peers: [
     { id: 'alice', name: 'Alice', email: 'alice@example.com', editing: false, part: 'spec' },
     { id: 'bob', name: 'Bob', email: 'bob@example.com', editing: true, part: 'body' },
@@ -37,7 +37,7 @@ test('package presence names viewers/editors; blocked saves retain edits and ori
   const compiled = t.mock.method(api, 'compile', async () => { throw Error('Must not compile a blocked save'); });
   let confirm: (() => void) | undefined;
   let confirmationBody = '';
-  const studio = { activeConnId: 'test', accessRole: 'Developer', connections: [{ id: 'test', name: 'Test', live: true, readOnly: false }], setTabDirty: () => {}, toast: () => {}, askConfirm: (dialog: { onConfirm: () => void; body: string }) => { confirm = dialog.onConfirm; confirmationBody = dialog.body; } } as unknown as ReturnType<typeof useStudio>;
+  const studio = { activeConnId: 'test', accessRole: 'Developer', connections: [{ id: 'test', name: 'Test', live: true, readOnly: false, status: 'connected' }], setTabDirty: () => {}, toast: () => {}, askConfirm: (dialog: { onConfirm: () => void; body: string }) => { confirm = dialog.onConfirm; confirmationBody = dialog.body; } } as unknown as ReturnType<typeof useStudio>;
   const host = browser.document.createElement('div'); browser.document.body.append(host);
   const root = createRoot(host as unknown as HTMLElement);
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
@@ -47,6 +47,9 @@ test('package presence names viewers/editors; blocked saves retain edits and ori
   assert.match(host.textContent!, /bob@example.com/);
   const editor = host.querySelector('textarea')!;
   assert.equal(editor.value, mine);
+  const syncButton = host.querySelector('button[aria-label="Sync Spec"]')!;
+  assert.ok(syncButton.hasAttribute('disabled'));
+  assert.match(syncButton.parentElement!.getAttribute('title')!, /Save or discard your edits/);
   const button = host.querySelector('button[title^="Save & compile"]')!;
   assert.ok(button);
   await act(async () => { (button as unknown as HTMLButtonElement).click(); });
@@ -86,6 +89,7 @@ test('owned objects use the selected owner and connection in the read-only objec
   assert.equal(host.querySelector('textarea')!.readOnly, true);
   assert.equal(host.querySelector('button[title^="Save & compile"]'), null);
   assert.equal(presence.mock.callCount(), 0);
+  assert.equal(host.querySelector('button[aria-label="Sync Spec"]'), null);
   const details = () => host.querySelector('[aria-label="Object details"]')!.textContent!;
   assert.match(details(), /StatusVALID.*OwnerMixed\.Owner.*Created2026-11-01 11:00:00 AM.*Last modified \(DDL\)2026-11-10 12:00:00 PM/);
   assert.doesNotMatch(details(), /Last refresh/);
@@ -445,4 +449,63 @@ test('the Table Designer refreshes the object bar after deleting optimizer stati
   await act(async () => { await confirm!(); });
   assert.equal(action.mock.callCount(), 1);
   assert.match(details(), /Estimated row countNo statistics.*Last analyzedNo statistics/);
+});
+
+test('the Sync Spec icon previews missing declarations and refreshes saved source and diagnostics', async t => {
+  const object = 'SYNC_PKG';
+  let spec = 'CREATE OR REPLACE PACKAGE SYNC_PKG AS PROCEDURE existing; END;';
+  const body = 'CREATE OR REPLACE PACKAGE BODY SYNC_PKG AS PROCEDURE existing IS BEGIN NULL; END; PROCEDURE missing IS BEGIN NULL; END; END;';
+  const compileCalls: string[] = [];
+  t.mock.method(api, 'source', async () => ({
+    name: object, type: 'PACKAGE', source: spec, bodySource: body,
+    properties: [{
+      owner: 'APP', type: 'PACKAGE', status: 'VALID', objectId: 1, created: null, lastDdlTime: null,
+      compilerDiagnostics: { errors: 0, warnings: compileCalls.length ? 1 : 0 },
+    }],
+  }));
+  t.mock.method(api, 'packagePresence', async () => ({ peers: [] }));
+  const query = t.mock.method(api, 'query', async (_id: string, sql: string, confirmed: boolean) => {
+    assert.match(sql, /PROCEDURE existing;.*PROCEDURE missing;/s);
+    if (!confirmed) return { confirmation: { body: 'Confirm replacement' } };
+    spec = sql;
+    return {};
+  });
+  t.mock.method(api, 'compile', async (_id: string, name: string, type: string, confirmed: boolean) => {
+    assert.equal(name, object);
+    assert.equal(confirmed, true);
+    compileCalls.push(type);
+    return { type, status: 'VALID', errors: [] };
+  });
+  let confirm: (() => void) | undefined;
+  let refreshes = 0;
+  const studio = {
+    activeConnId: 'test', accessRole: 'Developer',
+    connections: [{ id: 'test', live: true, status: 'connected', user: 'APP' }],
+    setTabDirty: () => {}, toast: () => {}, bumpSchema: () => { refreshes++; },
+    askConfirm: (dialog: { onConfirm: () => void }) => { confirm = dialog.onConfirm; },
+  } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div'); browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  await act(async () => root.render(<StudioSnapshot value={studio}><ObjectEditor object={object} tabId="sync" /></StudioSnapshot>));
+
+  const button = host.querySelector('button[aria-label="Sync Spec"]')!;
+  assert.equal(button.textContent, '');
+  assert.ok(button.querySelector('svg'));
+  await act(async () => button.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
+  const dialog = host.querySelector('[role="dialog"]')!;
+  assert.match(dialog.textContent!, /1 of 1 headers selected/);
+  assert.match(dialog.querySelector('pre')!.textContent!, /PROCEDURE missing;/);
+  assert.equal(query.mock.callCount(), 0);
+  const apply = [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Sync Spec')!;
+  await act(async () => apply.click());
+  assert.ok(confirm);
+  assert.deepEqual(compileCalls, []);
+  await act(async () => confirm!());
+
+  assert.deepEqual(compileCalls, ['PACKAGE', 'PACKAGE BODY']);
+  assert.equal(refreshes, 1);
+  assert.equal(host.querySelector('[role="dialog"]'), null);
+  assert.equal(host.querySelector('textarea')!.value, spec);
+  assert.match(host.querySelector('[aria-label="Object details"]')!.textContent!, /Compiler warnings1/);
 });
