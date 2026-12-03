@@ -529,7 +529,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const openTab = useCallback((kind: TabKind, title: string, payload?: string) => {
     const fullAccess = accessRole === "Administrator" || accessRole === "Developer";
     const viewerTabs: TabKind[] = ["worksheet", "data", "object", "history", "deps", "versions"];
-    const allowed = kind === "ai" || kind === "text" || fullAccess || (accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
+    const allowed = kind === "ai" || kind === "text" || kind === "text-compare" || fullAccess || (accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
     if (!allowed) {
       toast("warning", accessRole === "Analyst" ? "Analyst access is limited to table data" : "Your role does not have access to this feature");
       return;

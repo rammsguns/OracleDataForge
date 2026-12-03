@@ -121,7 +121,8 @@ function Shell() {
       if (!(e.ctrlKey || e.metaKey)) return;
       const k = e.key.toLowerCase();
       const inEditor = (e.target as HTMLElement)?.tagName === "TEXTAREA";
-      const textTab = st.tabs.find(tab => tab.id === st.activeTabId)?.kind === "text";
+      const activeKind = st.tabs.find(tab => tab.id === st.activeTabId)?.kind;
+      const textTab = activeKind === "text" || activeKind === "text-compare";
       if (k === "b") {
         e.preventDefault();
         st.toggleSidebar();

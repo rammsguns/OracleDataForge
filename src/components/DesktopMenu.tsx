@@ -65,6 +65,7 @@ export default function DesktopMenu({ onAbout, onShortcuts, onAccount }: Props) 
       { label: "Schema Compare", icon: <GitCompareArrows />, action: tool("compare", "Schema Compare"), disabled: !fullAccess },
     ] },
     { label: "Tools", items: [
+      { label: "Text Compare", icon: <GitCompareArrows />, action: tool("text-compare", "Text Compare") },
       { label: "AI Assistant · Strata Local", icon: <Bot />, action: tool("ai", "AI Assistant") },
       { label: "Database Administration", icon: <Database />, action: tool("dbamanager", "DBA Manager"), disabled: !fullAccess },
       { label: "Monitor Sessions", icon: <Users />, action: tool("sessions", "Sessions"), disabled: !fullAccess },

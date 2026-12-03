@@ -50,11 +50,13 @@ import ToolConnectionGate from "./ToolConnectionGate";
 import { EmptyState } from "./ui";
 
 const TextEditor = lazy(() => import("./TextEditor"));
+const TextCompare = lazy(() => import("./TextCompare"));
 
 const TAB_ICON: Record<TabKind, React.ReactNode> = {
   ai: <Bot size={12} />,
   worksheet: <Terminal size={12} />,
   text: <FileText size={12} />,
+  "text-compare": <GitCompareArrows size={12} />,
   data: <Table2 size={12} />,
   object: <FileCode2 size={12} />,
   run: <Play size={12} />,
@@ -128,7 +130,7 @@ export default function Workspace() {
   }, [active.id]);
   const fullAccess = s.accessRole === "Administrator" || s.accessRole === "Developer";
   const viewerTabs: TabKind[] = ["worksheet", "data", "object", "history", "deps", "versions"];
-  const canView = (kind: TabKind) => kind === "ai" || kind === "text" || fullAccess || (s.accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
+  const canView = (kind: TabKind) => kind === "ai" || kind === "text" || kind === "text-compare" || fullAccess || (s.accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
   const canUseActive = canView(active.kind);
 
   return (
@@ -180,10 +182,10 @@ export default function Workspace() {
 
       {/* tab content */}
       <div className="flex-1 min-h-0" role="tabpanel" aria-label={active.title}>
-        {s.tabs.filter(tab => tab.kind === "text").map(tab => (
+        {s.tabs.filter(tab => tab.kind === "text" || tab.kind === "text-compare").map(tab => (
           <div key={tab.id} className="h-full min-h-0" hidden={tab.id !== active.id}>
-            <Suspense fallback={<div className="p-3 text-sm text-mute" role="status">Loading text editor…</div>}>
-              <TextEditor tab={tab} active={tab.id === active.id} />
+            <Suspense fallback={<div className="p-3 text-sm text-mute" role="status">Loading {tab.kind === "text" ? "text editor" : "text compare"}…</div>}>
+              {tab.kind === "text" ? <TextEditor tab={tab} active={tab.id === active.id} /> : <TextCompare />}
             </Suspense>
           </div>
         ))}

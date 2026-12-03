@@ -41,8 +41,10 @@ function findAnchors(oldLines: string[], newLines: string[], oldStart: number, o
 }
 
 export function diffLines(oldSrc: string, newSrc: string): { lines: DiffLine[]; groupedChanges: boolean } {
-  const oldLines = oldSrc.split("\n");
-  const newLines = newSrc.split("\n");
+  return diffLineArrays(oldSrc.split("\n"), newSrc.split("\n"));
+}
+
+export function diffLineArrays(oldLines: string[], newLines: string[]): { lines: DiffLine[]; groupedChanges: boolean } {
   const lines: DiffLine[] = [];
   let groupedChanges = false;
 
