@@ -92,9 +92,10 @@ test('the package compare icon opens saved versions for the current component an
   setEdits(editKey('local', object), { spec, body: draft, part: 'body', original: { spec, body }, baseline: { spec, body } });
   t.mock.method(api, 'source', async () => ({ name: object, type: 'PACKAGE', source: spec, bodySource: body }));
   t.mock.method(api, 'packagePresence', async () => ({ peers: [] }));
+  const savedBodies = [body.replace(':= 2', ':= 1'), body];
   const history = t.mock.method(api, 'versionsOf', async (_id: string, name: string, type: string) => ({
     name, type, connKey: 'local', engine: 'oracle',
-    versions: (type === 'PACKAGE' ? [spec] : [body.replace(':= 2', ':= 1'), body]).map((source, index) => ({ version: index + 1, at: '2026-12-02T12:00:00Z', action: 'REPLACE', hash: String(index), source })),
+    versions: (type === 'PACKAGE' ? [spec] : savedBodies).map((source, index) => ({ version: index + 1, at: '2026-12-02T12:00:00Z', action: 'REPLACE', hash: String(index), source })),
   }));
   const studio = { activeConnId: 'local', accessRole: 'Developer', connections: [{ id: 'local', live: true, user: 'APP' }], setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
   const host = browser.document.createElement('div'); browser.document.body.append(host);
@@ -110,13 +111,25 @@ test('the package compare icon opens saved versions for the current component an
   assert.deepEqual(history.mock.calls[0].arguments, ['local', object, 'PACKAGE BODY']);
   assert.match(dialog.textContent!, /Base v1.*Selected v2/);
   assert.doesNotMatch(dialog.textContent!, /:= 3/);
-  const component = dialog.querySelector('select[data-dialog-autofocus]') as unknown as HTMLSelectElement;
+  const select = async (field: HTMLSelectElement, value: string) => {
+    await act(async () => { field.value = value; field.dispatchEvent(new browser.Event('change', { bubbles: true }) as unknown as Event); });
+  };
+  const settings = Array.from(dialog.querySelectorAll('select')) as unknown as HTMLSelectElement[];
+  const [component, base, show] = settings;
+  await select(base, '1');
+  await select(show, 'all');
+  savedBodies.push(body.replace(':= 2', ':= 4'));
+  await act(async () => root.render(<StudioSnapshot value={{ ...studio, schemaBump: 1 }}><ObjectEditor object={object} tabId="compare" /></StudioSnapshot>));
+  assert.deepEqual(history.mock.calls[1].arguments, ['local', object, 'PACKAGE BODY']);
+  assert.match(dialog.textContent!, /v3/);
+  assert.match(dialog.textContent!, /Base v1.*Selected v2/);
+  assert.equal(base.value, '1');
+  assert.equal(show.value, 'all');
+  assert.equal(dialog.querySelectorAll('select')[2], show);
+
   assert.equal(component.value, 'body');
-  await act(async () => {
-    component.value = 'spec';
-    component.dispatchEvent(new browser.Event('change', { bubbles: true }) as unknown as Event);
-  });
-  assert.deepEqual(history.mock.calls[1].arguments, ['local', object, 'PACKAGE']);
+  await select(component, 'spec');
+  assert.deepEqual(history.mock.calls[2].arguments, ['local', object, 'PACKAGE']);
   assert.match(dialog.querySelector('pre')!.textContent!, /PACKAGE COMPARE_PKG AS END;/);
 
   await act(async () => dialog.querySelector('[aria-label="Close dialog"]')!.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
@@ -126,7 +139,7 @@ test('the package compare icon opens saved versions for the current component an
 
   await act(async () => root.render(<StudioSnapshot value={{ ...studio, accessRole: 'Viewer' }}><ObjectEditor object={object} tabId="compare" /></StudioSnapshot>));
   assert.equal(host.querySelector('button[aria-label="Compare Versions"]'), null);
-  assert.equal(history.mock.callCount(), 2);
+  assert.equal(history.mock.callCount(), 3);
 });
 
 test('legacy foreign-source tabs remain read-only and refresh using the resolved owner', async t => {

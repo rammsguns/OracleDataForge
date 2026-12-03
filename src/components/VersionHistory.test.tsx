@@ -56,7 +56,7 @@ test("Version History compares arbitrary versions and navigates filtered, line-n
   await click("Compare versions");
   assert.match(host.textContent!, /Base v2/);
   assert.match(host.textContent!, /Selected v3/);
-  await select("Compare against", "0");
+  await select("Compare against", "1");
   assert.match(host.textContent!, /Base v1/);
   assert.deepEqual(Array.from(host.querySelectorAll("mark"), mark => mark.textContent), ["1", "3", "  "]);
   assert.match(host.textContent!, /matching lines hidden/);

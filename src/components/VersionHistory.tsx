@@ -33,11 +33,17 @@ export default function VersionHistory({ target }: { target?: { connectionId: st
   const [selected, setSelected] = useState<{ name: string; type: string } | null>(target ?? null);
   const [detail, setDetail] = useState<VersionFile | null>(null);
   const [detailLoading, setDetailLoading] = useState(Boolean(target));
-  const [versionIdx, setVersionIdx] = useState(0); // index into detail.versions, newest = last
-  const [baseVersionIdx, setBaseVersionIdx] = useState<number | null>(null);
-  const [view, setView] = useState<"source" | "diff">("source");
+  const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
+  const [baseVersionNumber, setBaseVersionNumber] = useState<number | null>(null);
+  const [view, setView] = useState<"source" | "diff">(target ? "diff" : "source");
   const detailRequest = useRef(0);
-  useAiContext('version-history', () => ({ objectName: selected?.name ?? '', source: detail?.versions[versionIdx]?.source ?? '', data: { selected, versionIndex: versionIdx, view, error, loading, note: 'Supplied source is a saved historical version, not necessarily the current database source.' } }));
+  const versionIdx = detail?.versions.findIndex(version => version.version === selectedVersion) ?? -1;
+  const cur = detail?.versions[versionIdx];
+  const adjacentVersion = cur ? detail?.versions[versionIdx > 0 ? versionIdx - 1 : versionIdx + 1] : undefined;
+  const explicitBase = baseVersionNumber === selectedVersion ? undefined : detail?.versions.find(version => version.version === baseVersionNumber);
+  const baseVersion = explicitBase ?? adjacentVersion;
+  const visibleView = baseVersion ? view : "source";
+  useAiContext('version-history', () => ({ objectName: selected?.name ?? '', source: cur?.source ?? '', data: { selected, versionIndex: versionIdx, view: visibleView, error, loading, note: 'Supplied source is a saved historical version, not necessarily the current database source.' } }));
 
   const refresh = useCallback(() => {
     if (!connId) return;
@@ -56,16 +62,21 @@ export default function VersionHistory({ target }: { target?: { connectionId: st
     if (!connId) return;
     const request = ++detailRequest.current;
     setSelected({ name, type });
-    setDetail(null);
+    if (!targetName) {
+      setDetail(null);
+      setBaseVersionNumber(null);
+      setView("source");
+    }
     setError(null);
     setDetailLoading(true);
     api.versionsOf(connId, name, type)
       .then((vf) => {
         if (request !== detailRequest.current) return;
         setDetail(vf);
-        setVersionIdx(vf.versions.length - 1);
-        setBaseVersionIdx(null);
-        setView(targetName && vf.versions.length >= 2 ? "diff" : "source");
+        setSelectedVersion(previous => targetName && vf.versions.some(version => version.version === previous)
+          ? previous
+          : (vf.versions.at(-1)?.version ?? null));
+        setBaseVersionNumber(previous => vf.versions.some(version => version.version === previous) ? previous : null);
       })
       .catch((e: Error) => { if (request === detailRequest.current) setError(e.message); })
       .finally(() => { if (request === detailRequest.current) setDetailLoading(false); });
@@ -88,10 +99,6 @@ export default function VersionHistory({ target }: { target?: { connectionId: st
       />
     );
   }
-
-  const cur = detail?.versions[versionIdx];
-  const adjacentVersion = detail?.versions[versionIdx > 0 ? versionIdx - 1 : versionIdx + 1];
-  const baseVersion = baseVersionIdx === null ? adjacentVersion : detail?.versions[baseVersionIdx];
 
   // Restore = seed the worksheet with this version as a runnable statement; nothing executes
   // here — running it goes through the normal guards and captures a NEW version (by design).
@@ -200,7 +207,7 @@ export default function VersionHistory({ target }: { target?: { connectionId: st
               title="Pick an object"
               hint="Select a versioned object (or a change-log entry) to browse its versions, view any snapshot's source, and diff it against the previous version."
             />
-          ) : detailLoading ? (
+          ) : detailLoading && !detail ? (
             <div className="p-4"><Spinner label={`Loading ${selected.name}…`} /></div>
           ) : detail && (
             <>
@@ -214,9 +221,9 @@ export default function VersionHistory({ target }: { target?: { connectionId: st
                       key={v}
                       onClick={() => setView(v)}
                       disabled={v === "diff" && !adjacentVersion}
-                      aria-pressed={view === v}
+                      aria-pressed={visibleView === v}
                       className={`px-2 py-0.5 rounded text-[11px] transition-colors disabled:opacity-40 ${
-                        view === v ? "bg-accentdim text-accenthi font-semibold" : "text-mute hover:text-soft"
+                        visibleView === v ? "bg-accentdim text-accenthi font-semibold" : "text-mute hover:text-soft"
                       }`}
                       title={v === "diff" ? "Compare two saved versions" : "Full source of the selected version"}
                     >
@@ -227,25 +234,22 @@ export default function VersionHistory({ target }: { target?: { connectionId: st
               </div>
               {/* version picker */}
               <div className="px-3 py-1.5 border-b border-bdrsoft flex items-center gap-1.5 overflow-x-auto shrink-0">
-                {[...detail.versions].reverse().map((v) => {
-                  const idx = detail.versions.indexOf(v);
-                  return (
+                {[...detail.versions].reverse().map((v) => (
                     <button
                       key={v.version}
                       onClick={() => {
-                        setVersionIdx(idx);
-                        if (idx === baseVersionIdx) setBaseVersionIdx(null);
+                        setSelectedVersion(v.version);
+                        if (v.version === baseVersionNumber) setBaseVersionNumber(null);
                       }}
-                      aria-pressed={idx === versionIdx}
+                      aria-pressed={v.version === selectedVersion}
                       className={`px-2 py-0.5 rounded-full text-[11px] font-mono whitespace-nowrap transition-colors ${
-                        idx === versionIdx ? "bg-accent text-white" : "bg-panel3 text-mute hover:text-soft"
+                        v.version === selectedVersion ? "bg-accent text-white" : "bg-panel3 text-mute hover:text-soft"
                       }`}
                       title={`${v.action} · ${fmtAt(v.at)}`}
                     >
                       v{v.version}
                     </button>
-                  );
-                })}
+                ))}
                 {cur && (
                   <span className="ml-auto flex items-center gap-2 whitespace-nowrap">
                     <span className="text-[10.5px] text-mute">{cur.action} · {fmtAt(cur.at)}</span>
@@ -259,19 +263,19 @@ export default function VersionHistory({ target }: { target?: { connectionId: st
                   </span>
                 )}
               </div>
-              {view === "diff" && baseVersion && cur ? (
+              {visibleView === "diff" && baseVersion && cur ? (
                 <>
                   <div className="flex shrink-0 items-center gap-2 border-b border-bdrsoft px-3 py-1.5 text-[11px]">
                     <label className="flex items-center gap-1.5 text-mute">
                       Compare against
                       <select
                         className="rounded border border-bdr bg-panel px-1 py-0.5 text-soft"
-                        value={baseVersionIdx ?? "adjacent"}
-                        onChange={event => setBaseVersionIdx(event.target.value === "adjacent" ? null : Number(event.target.value))}
+                        value={explicitBase?.version ?? "adjacent"}
+                        onChange={event => setBaseVersionNumber(event.target.value === "adjacent" ? null : Number(event.target.value))}
                       >
                         <option value="adjacent">{versionIdx > 0 ? "Previous" : "Next"} version (v{adjacentVersion?.version})</option>
-                        {detail.versions.map((version, index) => index !== versionIdx && (
-                          <option value={index} key={version.version}>v{version.version} · {fmtAt(version.at)}</option>
+                        {detail.versions.map(version => version.version !== selectedVersion && (
+                          <option value={version.version} key={version.version}>v{version.version} · {fmtAt(version.at)}</option>
                         )).reverse()}
                       </select>
                     </label>
