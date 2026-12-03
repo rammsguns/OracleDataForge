@@ -187,6 +187,8 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.16 — 2026-12-03</div>
+              <p className="mt-1 mb-2">See object status, owner, and creation and DDL dates when opening Oracle objects. The details bar shows table statistics, package compiler counts for the specification and body, trigger state and firing events, materialized view refresh time, and details for views, indexes, and Scheduler jobs. Object dates use AM/PM.</p>
               <div className="font-mono text-accenthi">1.4.15 — 2026-12-02</div>
               <p className="mt-1 mb-2">Compare pasted text or local files side by side, highlight edits, and jump between changes from Tools → Text Compare.</p>
               <div className="font-mono text-accenthi">1.4.14 — 2026-12-02</div>

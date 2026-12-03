@@ -720,11 +720,27 @@ export interface ObjectCopyResult {
 
 export interface PackagePeer { id: string; name: string; email: string | null; editing: boolean; part: string }
 
+export interface ObjectProperties {
+  owner: string;
+  type: string;
+  status: string;
+  created: string | null;
+  lastDdlTime: string | null;
+  lastRefreshDate?: string | null;
+  tableStatistics?: { estimatedRows: number | null; lastAnalyzed: string | null };
+  compilerDiagnostics?: { errors: number; warnings: number };
+  triggerDetails?: { state: string | null; event: string | null; target: string | null };
+  viewDetails?: { readOnly?: boolean; references?: string[]; hasMoreReferences?: boolean };
+  indexDetails?: { table: string | null; columns?: string[]; uniqueness: string | null; usability: string | null };
+  jobDetails?: { lastRunStatus?: string | null; nextRunDate: string | null };
+  objectId: number;
+}
+
 export interface ObjectSource {
   sourceNote?: string;
   /** Explicit owner for objects inspected outside the login schema. */
   owner?: string;
-  properties?: { owner: string; type: string; status: string; created: string | null; lastDdlTime: string | null; objectId: number }[];
+  properties?: ObjectProperties[];
   name: string;
   type: string | null;
   source: string | null;
@@ -777,6 +793,7 @@ export interface TableConstraintMeta {
 
 export interface TableMeta {
   name: string;
+  properties?: ObjectProperties;
   engine: "oracle";
   exists: boolean;
   columns: TableColumnMeta[];
@@ -1128,6 +1145,8 @@ export const api = {
   explain: (id: string, sql: string) => request<ExplainResult>(`/api/connections/${id}/explain`, { sql }),
   importData: (id: string, req: ImportRequest, confirm = false) =>
     request<ImportResult>(`/api/connections/${id}/import`, { ...req, confirm }),
+  relationProperties: (id: string, name: string) =>
+    request<ObjectProperties | null>(`/api/connections/${id}/table/properties?name=${encodeURIComponent(name)}`),
   tableMeta: (id: string, name: string) => request<TableMeta>(`/api/connections/${id}/table?name=${encodeURIComponent(name)}`),
   applyTableDdl: (id: string, statements: string[], confirm = false, continueOnError = false) =>
     request<ApplyTableResult>(`/api/connections/${id}/table/apply`, { statements, confirm, continueOnError }),

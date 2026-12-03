@@ -9,6 +9,7 @@ import { editKey, getEdits, setEdits } from "../utils/editBuffers";
 import { hintForError } from "../utils/plsqlHints";
 import { Btn, Badge, Spinner, ToolbarSep, Modal } from "./ui";
 import PackageExport from "./PackageExport";
+import ObjectDetailsBar, { formatMaterializedViewRefreshDate, formatObjectDate } from "./ObjectDetailsBar";
 import VersionHistory from "./VersionHistory";
 import AiAssistant from "./AiAssistant";
 import { useAiContext } from "../state/aiContext";
@@ -117,8 +118,8 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
     setPropertiesError(null);
     try {
       const fresh = await api.source(connId, object, objectType ?? src?.type ?? undefined, owner ?? src?.owner);
-      if (fresh.error) throw new Error(fresh.error);
-      setProperties(fresh.properties);
+      if (fresh.error && !fresh.properties?.length) throw new Error(fresh.error);
+      if (mounted.current) setProperties(fresh.properties);
     } catch (e) { setPropertiesError((e as Error).message); }
     finally { setPropertiesLoading(false); }
   };
@@ -179,6 +180,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
       .then((r) => {
         if (!alive) return;
         setSrc(r);
+        setProperties(r.properties);
         const specSrc = r.source ?? "";
         const bodySrc = r.bodySource ?? "";
         const mem = getEdits(memKey);
@@ -229,7 +231,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   }, [connId, src?.name, src?.type, loaded, editorId, owner, src?.owner]);
   useEffect(() => { heartbeatRef.current?.(); }, [dirty, part]);
   const reloadSource = async () => {
-    if (compiling || refreshing) return;
+    if (compiling || refreshing || propertiesLoading) return;
     setRefreshing(true);
     try {
       const fresh = await api.source(connId, object, objectType ?? src?.type ?? undefined, owner ?? src?.owner);
@@ -239,6 +241,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
       const nextBody = fresh.bodySource ?? "";
       const nextPart = fresh.bodySource != null ? part : "spec";
       setSrc(fresh);
+      setProperties(fresh.properties);
       setSpec(nextSpec);
       setBody(nextBody);
       setOrig({ spec: nextSpec, body: nextBody });
@@ -258,7 +261,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
     }
   };
   const refreshSource = () => {
-    if (compiling || refreshing) return;
+    if (compiling || refreshing || propertiesLoading) return;
     if (dirty) {
       s.askConfirm({
         title: `Refresh ${object} source?`,
@@ -298,6 +301,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   const canWrite = !owner && !src?.owner && fullAccess;
   const editable = canWrite && !conn?.readOnly && !!type && EDITABLE.has(type) && !systemObject;
   const effType = type ? (showingBody ? `${type} BODY` : type) : null;
+  const details = properties?.find((item) => item.type === effType);
 
   const setPart = (p: "spec" | "body") => {
     setPartState(p);
@@ -315,11 +319,12 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
    *  then ALTER … COMPILE to read the fresh status + user_errors.
    *  Both calls are acknowledged (`true`) because the dialog in `compile` already named them. */
   const runCompile = async (parts: ("spec" | "body")[]) => {
-    if (!type || compiling || refreshing) return;
+    if (!type || compiling || refreshing || propertiesLoading) return;
     setCompiling(true);
     setPanel(null);
     setActiveErr(null);
     setHintIdx(null);
+    let sourceSaved = false;
     try {
       const collected: PanelError[] = [];
       const statuses: string[] = [];
@@ -339,6 +344,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
           requestAnimationFrame(() => editorRef.current?.goTo(qe.line, 1));
           return;
         }
+        sourceSaved = true;
         if (type === "PACKAGE") {
           const savedSource = "packageSource" in q && typeof q.packageSource === "string" ? q.packageSource : null;
           setBaseline(previous => ({ ...previous, [p]: savedSource }));
@@ -386,13 +392,14 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
     } catch (e) {
       s.toast("error", `Compile failed: ${(e as Error).message}`);
     } finally {
+      if (sourceSaved && mounted.current) await loadProperties();
       setCompiling(false);
     }
   };
 
   /** Compiling overwrites the object that is live in the database — name it before running it. */
   const compile = (parts: ("spec" | "body")[]) => {
-    if (!type || compiling || refreshing) return;
+    if (!type || compiling || refreshing || propertiesLoading) return;
     const what =
       parts.length > 1 ? `${type} ${object} (spec and body)` : parts[0] === "body" ? `${type} BODY ${object}` : `${type} ${object}`;
     s.askConfirm({
@@ -416,10 +423,13 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
 
   if (problem) {
     return (
-      <div className="h-full p-4 df-fade">
-        <div className="border border-err/40 bg-err/8 rounded-lg p-3.5 max-w-2xl flex items-start gap-2 text-[12.5px]">
-          <CircleAlert size={15} className="text-err shrink-0 mt-0.5" />
-          <span>{problem}</span>
+      <div className="h-full df-fade">
+        {details && <ObjectDetailsBar details={details} />}
+        <div className="p-4">
+          <div className="border border-err/40 bg-err/8 rounded-lg p-3.5 max-w-2xl flex items-start gap-2 text-[12.5px]">
+            <CircleAlert size={15} className="text-err shrink-0 mt-0.5" />
+            <span>{problem}</span>
+          </div>
         </div>
       </div>
     );
@@ -457,10 +467,10 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
             <Search size={15} />
           </Btn>
           <ToolbarSep />
-          <Btn variant="outline" className="mx-2" onClick={refreshSource} disabled={!loaded || compiling || refreshing} title="Refresh source from the database">
+          <Btn variant="outline" className="mx-2" onClick={refreshSource} disabled={!loaded || compiling || refreshing || propertiesLoading} title="Refresh source from the database">
             <RefreshCw size={15} className={refreshing ? "df-spin" : undefined} /> Refresh
           </Btn>
-          <Btn variant="outline" onClick={() => { setPropertiesOpen(true); void loadProperties(); }} disabled={!loaded} title="View object properties">
+          <Btn variant="outline" onClick={() => { setPropertiesOpen(true); void loadProperties(); }} disabled={!loaded || compiling || refreshing || propertiesLoading} title="View object properties">
             <Info size={15} /> Properties
           </Btn>
           <ToolbarSep />
@@ -567,6 +577,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
         )}
       </div>
 
+      {details && <ObjectDetailsBar details={details} />}
       {inlineAi && <AiAssistant compact connectionId={connId} objectName={aiObjectName} source={aiSource} initialAction={inlineAi.task} taskSelection={inlineAi.selection} />}
       {/* editor */}
       {!loaded ? (
@@ -696,8 +707,11 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
                   <dt className="text-mute">Owner</dt><dd className="font-mono break-all">{item.owner}</dd>
                   <dt className="text-mute">Name</dt><dd className="font-mono break-all">{object}</dd>
                   <dt className="text-mute">Object ID</dt><dd>{item.objectId}</dd>
-                  <dt className="text-mute">Created</dt><dd>{item.created ?? "Unavailable"}</dd>
-                  <dt className="text-mute">Last DDL change</dt><dd>{item.lastDdlTime ?? "Unavailable"}</dd>
+                  <dt className="text-mute">Created</dt><dd>{item.created ? formatObjectDate(item.created) : "Unavailable"}</dd>
+                  <dt className="text-mute">Last DDL change</dt><dd>{item.lastDdlTime ? formatObjectDate(item.lastDdlTime) : "Unavailable"}</dd>
+                  {item.type === "MATERIALIZED VIEW" && (
+                    <><dt className="text-mute">Last refresh</dt><dd>{formatMaterializedViewRefreshDate(item.lastRefreshDate)}</dd></>
+                  )}
                 </dl>
               </section>
             )) : <p className="text-[12px] text-mute">No object properties are available.</p>}

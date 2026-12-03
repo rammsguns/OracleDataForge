@@ -54,6 +54,7 @@ import {
 import { tokenize } from "../utils/sql";
 import type { MenuItem } from "../types";
 import { Badge, Btn, ContextMenu, EmptyState, inputCls } from "./ui";
+import ObjectDetailsBar from "./ObjectDetailsBar";
 import {
   addConstraintDdl,
   cloneModel,
@@ -181,6 +182,7 @@ export default function TableDesigner({ table, tabId }: { table: string; tabId: 
       return;
     }
     let cancelled = false;
+    setRefMeta(null);
     if (!getTableBuffer(key)) setLoading(true);
     setLoadErr(null);
     api
@@ -778,6 +780,8 @@ export default function TableDesigner({ table, tabId }: { table: string; tabId: 
           )}
         </div>
       </div>
+
+      {!isNew && refMeta?.properties && <ObjectDetailsBar details={refMeta.properties} />}
 
       {/* sub-tabs */}
       <div className="flex items-stretch gap-0.5 px-3 border-b border-bdrsoft shrink-0 bg-bg overflow-x-auto">

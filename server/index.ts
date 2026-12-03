@@ -1,5 +1,6 @@
 import { registerConnectionPasswordRoute } from "./connectionPassword.ts";
 import { ownedObjectSource, visibleOwnedObjectSource } from "./ownedObjectSource.ts";
+import { mapObjectProperties, mapTableStatistics, withObjectDetails, type ObjectProperties } from "./objectProperties.ts";
 import { readDeploymentTablespaces } from './deploymentTablespaces.ts';
 import { readPerformanceResources, type ResourceReport } from "./performanceResources.ts";
 import { readDbaInsights } from "./dbaInsights.ts";
@@ -1905,7 +1906,7 @@ function listVersionedObjects(c: LiveConnection) {
 
 interface ObjectSource {
   owner?: string;
-  properties?: { owner: string; type: string; status: string; created: string | null; lastDdlTime: string | null; objectId: number }[];
+  properties?: ObjectProperties[];
   name: string;
   type: string | null;
   source: string | null;
@@ -2118,19 +2119,16 @@ async function oraObjectSource(c: LiveConnection, rawName: string, wantType?: st
     };
     const resolved = await resolve();
     const rows = obj.length ? await oraRows(conn,
-      `SELECT USER AS owner, object_type, status, object_id,
-              TO_CHAR(created, 'YYYY-MM-DD HH24:MI:SS') AS created,
-              TO_CHAR(last_ddl_time, 'YYYY-MM-DD HH24:MI:SS') AS last_ddl_time
-       FROM user_objects WHERE object_name = :n
-         AND (object_type = :t OR object_type = :bt)
-       ORDER BY object_type`,
+      `SELECT ${OBJECT_PROPERTIES_COLUMNS}
+       FROM user_objects o WHERE o.object_name = :n AND o.subobject_name IS NULL
+         AND (o.object_type = :t OR o.object_type = :bt)
+       ORDER BY o.object_type`,
       { n: name, t: resolved.type ?? "", bt: resolved.type === "PACKAGE" || resolved.type === "TYPE" ? `${resolved.type} BODY` : resolved.type ?? "" }
     ) : [];
-    return { ...resolved, systemObject, properties: resolved.owner ? resolved.properties : rows.map((r) => ({
-      owner: String(r.OWNER), type: String(r.OBJECT_TYPE), status: String(r.STATUS),
-      objectId: Number(r.OBJECT_ID), created: r.CREATED == null ? null : String(r.CREATED),
-      lastDdlTime: r.LAST_DDL_TIME == null ? null : String(r.LAST_DDL_TIME),
-    })) };
+    const properties = resolved.owner ? resolved.properties : await Promise.all(
+      rows.map((row) => withObjectDetails(conn, name, mapObjectProperties(row))),
+    );
+    return { ...resolved, systemObject, properties };
   } finally {
     await conn.close();
   }
@@ -2180,6 +2178,7 @@ interface TableConstraintMeta {
 
 interface TableMeta {
   name: string;
+  properties?: ObjectProperties;
   engine: "oracle";
   exists: boolean;
   columns: TableColumnMeta[];
@@ -2202,11 +2201,22 @@ function composeOraType(baseType: string, length: number | null, precision: numb
   return t; // DATE, CLOB, BLOB, TIMESTAMP, …
 }
 
+const OBJECT_PROPERTIES_COLUMNS = `USER AS owner, o.object_type, o.status, o.object_id,
+  TO_CHAR(o.created, 'YYYY-MM-DD HH24:MI:SS') AS created,
+  TO_CHAR(o.last_ddl_time, 'YYYY-MM-DD HH24:MI:SS') AS last_ddl_time`;
+
 async function oraTableMeta(c: LiveConnection, rawName: string): Promise<TableMeta> {
   const name = rawName.toUpperCase().replace(/[^A-Z0-9_$#]/g, "");
   const conn = await getOraConn(c);
   try {
-    const hit = await oraRows(conn, `SELECT table_name FROM user_tables WHERE table_name = :n`, { n: name });
+    const hit = await oraRows(conn,
+      `SELECT ${OBJECT_PROPERTIES_COLUMNS}, t.num_rows,
+              TO_CHAR(t.last_analyzed, 'YYYY-MM-DD HH24:MI:SS') AS last_analyzed
+       FROM user_tables t LEFT JOIN user_objects o
+         ON o.object_name = t.table_name AND o.object_type = 'TABLE' AND o.subobject_name IS NULL
+       WHERE t.table_name = :n`,
+      { n: name },
+    );
     if (!hit.length) {
       return { name, engine: "oracle", exists: false, columns: [], primaryKey: null, tableComment: null, indexes: [], constraints: [], error: `Table ${name} was not found in your schema.` };
     }
@@ -2377,6 +2387,7 @@ async function oraTableMeta(c: LiveConnection, rawName: string): Promise<TableMe
       name,
       engine: "oracle",
       exists: true,
+      properties: hit[0].OBJECT_ID == null ? undefined : { ...mapObjectProperties(hit[0]), tableStatistics: mapTableStatistics(hit[0]) },
       columns,
       primaryKey,
       tableComment: tabCom.length && tabCom[0].COMMENTS != null ? String(tabCom[0].COMMENTS) : null,
@@ -7818,6 +7829,33 @@ app.post("/api/connections/:id/routine/run", requireFullAccess, async (req, res)
     const out = await oraRoutineRun(c, meta, member, body.args, body.cursorRowLimit);
     if ("error" in out && !("ok" in out)) return res.status(400).json({ error: out.error });
     res.json(out);
+  } catch (e) {
+    res.status(500).json({ error: withNetworkHint(errMsg(e), c.host) });
+  }
+});
+
+/** Lightweight dictionary metadata for the Data Browser. */
+app.get("/api/connections/:id/table/properties", requireSchemaMetadataAccess, async (req, res) => {
+  const c = registry.get(routeId(req));
+  if (!c) return res.status(404).json({ error: "Unknown connection (backend may have restarted — recreate it)" });
+  if (c.engine !== "oracle") return res.status(400).json({ error: "Object properties are available for Oracle connections only." });
+  const name = String(req.query.name ?? "");
+  if (!name) return res.status(400).json({ error: "Missing object name (?name=...)" });
+  try {
+    const conn = await getOraConn(c);
+    try {
+      const rows = await oraRows(conn,
+        `SELECT ${OBJECT_PROPERTIES_COLUMNS}
+         FROM user_objects o
+         WHERE o.object_name = :n AND o.subobject_name IS NULL
+           AND o.object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')
+         ORDER BY CASE WHEN o.object_type = 'MATERIALIZED VIEW' THEN 0 ELSE 1 END`,
+        { n: name },
+      );
+      res.json(rows.length ? await withObjectDetails(conn, name, mapObjectProperties(rows[0])) : null);
+    } finally {
+      await conn.close();
+    }
   } catch (e) {
     res.status(500).json({ error: withNetworkHint(errMsg(e), c.host) });
   }
