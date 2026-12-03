@@ -67,6 +67,7 @@ import oracledb from "oracledb";
 import { compareCatalog, compareCatalogTypes, readCatalogTypes, compareSchema, compareSchemaObjects } from "./schemaCompare.ts";
 import { buildPackageInstall, expandPackageSelection, dependencyOrder, packageMetadataTimeout } from "./packageInstall.ts";
 import type { SchemaCompareRequest } from "../src/utils/schemaCompare.ts";
+import { readRoutineCursor, type RoutineCursor } from "./routineCursor.ts";
 import { ROUTINE_CURSOR_DEFAULT_ROWS, ROUTINE_CURSOR_MAX_ROWS } from "../src/utils/routineCursorLimits.ts";
 
 oracledb.fetchAsString = [oracledb.CLOB];
@@ -7496,36 +7497,10 @@ interface RoutineRunResult {
   member: string;
   returnValue?: string | number | null;
   outParams: { name: string; dataType: string; value: string | number | null }[];
-  cursors: { name: string; columns: string[]; rows: (string | number | null)[][]; truncated: boolean }[];
+  cursors: RoutineCursor[];
   dbmsOutput: string[];
   dbmsOutputTruncated?: boolean;
   error: { message: string; code: string; helpUrl?: string } | null;
-}
-
-/** Drain one REF CURSOR bind into a grid; one row past the cap makes truncation detectable. */
-async function readRoutineCursor(label: string, rsUnknown: unknown, limit: number, into: RoutineRunResult["cursors"]): Promise<void> {
-  const rs = rsUnknown as oracledb.ResultSet<unknown[]> | undefined;
-  if (!rs || typeof rs.getRows !== "function") return;
-  try {
-    const rows: RoutineRunResult["cursors"][number]["rows"] = [];
-    let truncated = false;
-    while (true) {
-      const remaining = limit - rows.length;
-      const batchSize = Math.min(1_000, remaining + 1);
-      const batch = await rs.getRows(batchSize);
-      for (const row of batch.slice(0, remaining)) rows.push(row.map(mapVal));
-      truncated = batch.length > remaining;
-      if (truncated || batch.length < batchSize) break;
-    }
-    into.push({
-      name: label,
-      columns: (rs.metaData ?? []).map((m) => m.name),
-      rows,
-      truncated,
-    });
-  } finally {
-    try { await rs.close(); } catch { /* already drained */ }
-  }
 }
 
 function routineExecError(e: unknown, host: string): NonNullable<RoutineRunResult["error"]> {
@@ -7619,11 +7594,11 @@ async function oraRoutineRun(
     let returnValue: string | number | null | undefined;
     if (!execErr) {
       for (const { key, p } of outOrder) {
-        if (p.bindKind === "cursor") await readRoutineCursor(p.name, outBinds[key], cursorRowLimit, cursors);
+        if (p.bindKind === "cursor") await readRoutineCursor(p.name, outBinds[key], cursorRowLimit, cursors, mapVal);
         else outParams.push({ name: p.name, dataType: p.dataType, value: plainBindValue(outBinds[key]) });
       }
       if (member.kind === "FUNCTION") {
-        if (member.returnBindKind === "cursor") await readRoutineCursor("RETURN", outBinds.ret, cursorRowLimit, cursors);
+        if (member.returnBindKind === "cursor") await readRoutineCursor("RETURN", outBinds.ret, cursorRowLimit, cursors, mapVal);
         else returnValue = plainBindValue(outBinds.ret);
       }
     }
@@ -7705,7 +7680,7 @@ async function oraRoutineRunBlock(
     const cursors: RoutineRunResult["cursors"] = [];
     if (!execErr) {
       for (const o of outs) {
-        if (o.kind === "cursor") await readRoutineCursor(o.name, outBinds[o.name], cursorRowLimit, cursors);
+        if (o.kind === "cursor") await readRoutineCursor(o.name, outBinds[o.name], cursorRowLimit, cursors, mapVal);
         else outParams.push({ name: o.name, dataType: o.dataType, value: plainBindValue(outBinds[o.name]) });
       }
     }
