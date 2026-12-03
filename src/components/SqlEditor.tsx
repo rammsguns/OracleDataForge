@@ -6,7 +6,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSPrope
 import { ArrowDown, ArrowUp, Highlighter, Search } from "lucide-react";
 import { tokenize } from "../utils/sql";
 import { useHighlightWindow } from "../utils/highlightWindow";
-import { MARK_COLORS, WORKSHEET_PAINT_BUDGET, selectedWorksheetWord, worksheetDecorations, worksheetMatches, worksheetViewportRanges, type MarkColor, type WorksheetMark } from "../utils/worksheetMarks";
+import { MARK_COLORS, WORKSHEET_PAINT_BUDGET, selectedWorksheetWord, worksheetDecorations, worksheetMatches, worksheetViewportRanges, type MarkColor, type WorksheetFindState, type WorksheetMark } from "../utils/worksheetMarks";
 
 const CLS: Record<string, string> = {
   kw: "text-[var(--syn-kw)] font-semibold",
@@ -27,6 +27,8 @@ export default function SqlEditor({
   onRun,
   onSelectionChange,
   historyKey,
+  find,
+  onFindChange,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -34,13 +36,13 @@ export default function SqlEditor({
   onRun?: () => void;
   onSelectionChange?: (start: number, end: number) => void;
   historyKey?: string;
+  find: WorksheetFindState;
+  onFindChange: (next: WorksheetFindState) => void;
 }) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
   const findId = useId();
-  const [query, setQuery] = useState("");
-  const [color, setColor] = useState<MarkColor>("Yellow");
-  const [marks, setMarks] = useState<WorksheetMark[]>([]);
+  const { query, color, marks } = find;
   const [navigation, setNavigation] = useState<{ matches: ReturnType<typeof worksheetMatches>; index: number }>();
 
   const editor = useEditorTools(value, taRef, errorLine);
@@ -107,8 +109,10 @@ export default function SqlEditor({
   }, [possibleDenseMarks, captureViewport]);
 
   const addMark = (text: string, mode: WorksheetMark["mode"]) => {
-    setMarks(previous => [...previous.filter(mark => mark.mode !== mode || mark.text.toLowerCase() !== text.toLowerCase()),
-      { text, mode, color }]);
+    onFindChange({ ...find, marks: [
+      ...marks.filter(mark => mark.mode !== mode || mark.text.toLowerCase() !== text.toLowerCase()),
+      { text, mode, color },
+    ] });
   };
 
   const renderTokens = () => {
@@ -245,7 +249,7 @@ export default function SqlEditor({
         <label htmlFor={findId} className="flex items-center gap-1 text-mute" title="Find (Ctrl+F or Cmd+F)">
           <Search size={13} aria-hidden /> Find
         </label>
-        <input id={findId} ref={findRef} value={query} onChange={e => setQuery(e.target.value)}
+        <input id={findId} ref={findRef} value={query} onChange={e => onFindChange({ ...find, query: e.target.value })}
           onKeyDown={e => {
             if (e.key === "Escape") taRef.current?.focus();
             if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey) {
@@ -264,7 +268,7 @@ export default function SqlEditor({
         <label className="flex items-center gap-1 whitespace-nowrap text-mute" title="Color for Mark all and double-clicked words">
           <span aria-hidden className="size-2.5 rounded-sm" style={{ backgroundColor: MARK_COLORS[color] }} />
           Mark color
-          <select value={color} onChange={e => setColor(e.target.value as MarkColor)} className="rounded border border-bdr bg-panel2 px-1 text-ink">
+          <select value={color} onChange={e => onFindChange({ ...find, color: e.target.value as MarkColor })} className="rounded border border-bdr bg-panel2 px-1 text-ink">
             {Object.keys(MARK_COLORS).map(name => <option key={name}>{name}</option>)}
           </select>
         </label>
@@ -272,7 +276,7 @@ export default function SqlEditor({
           className="flex items-center gap-1 rounded border border-bdr px-1.5 py-0.5 hover:bg-panel3 disabled:opacity-40" onClick={() => addMark(query, "text")}>
           <Highlighter size={13} aria-hidden /> Mark all
         </button>
-        <button type="button" disabled={!marks.length} className="rounded px-1.5 py-0.5 hover:bg-panel3 disabled:opacity-40" onClick={() => setMarks([])}>
+        <button type="button" disabled={!marks.length} className="rounded px-1.5 py-0.5 hover:bg-panel3 disabled:opacity-40" onClick={() => onFindChange({ ...find, marks: [] })}>
           Clear marks
         </button>
       </div>

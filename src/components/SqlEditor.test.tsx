@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import { Window } from "happy-dom";
-import { act } from "react";
-import { worksheetDecorations, worksheetMatches, worksheetViewportRanges } from "../utils/worksheetMarks";
+import { act, useState, type ComponentProps } from "react";
+import { EMPTY_WORKSHEET_FIND, worksheetDecorations, worksheetMatches, worksheetViewportRanges } from "../utils/worksheetMarks";
 
 const browser = new Window({ url: "http://localhost" });
 for (const name of ["window", "document", "navigator", "HTMLElement", "ResizeObserver", "Event", "MouseEvent", "KeyboardEvent", "localStorage"] as const) {
@@ -11,6 +11,10 @@ for (const name of ["window", "document", "navigator", "HTMLElement", "ResizeObs
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true });
 const { createRoot } = await import("react-dom/client");
 const { default: SqlEditor } = await import("./SqlEditor");
+function TestEditor(props: Omit<ComponentProps<typeof SqlEditor>, "find" | "onFindChange">) {
+  const [find, setFind] = useState(EMPTY_WORKSHEET_FIND);
+  return <SqlEditor {...props} find={find} onFindChange={setFind} />;
+}
 after(async () => { await browser.happyDOM.close(); });
 
 test("worksheet marks Find results and double-clicked words in independently chosen colors", async t => {
@@ -29,7 +33,7 @@ test("worksheet marks Find results and double-clicked words in independently cho
   browser.addEventListener("keydown", globalKey);
   t.after(() => browser.removeEventListener("keydown", globalKey));
   const render = (value: string) => act(async () => root.render(
-    <SqlEditor value={value} onChange={() => {}} onRun={() => worksheetRuns++} onSelectionChange={(start, end) => selections.push([start, end])} />,
+    <TestEditor value={value} onChange={() => {}} onRun={() => worksheetRuns++} onSelectionChange={(start, end) => selections.push([start, end])} />,
   ));
   await render(source);
   const editor = host.querySelector("textarea")!;
@@ -102,7 +106,7 @@ test("Find keeps dense highlights bounded and still navigates to the final match
 
   const longLine = "-- " + "a ".repeat(50_000);
   const source = longLine + "\n-- a";
-  await act(async () => root.render(<SqlEditor value={source} onChange={() => {}} />));
+  await act(async () => root.render(<TestEditor value={source} onChange={() => {}} />));
   const editor = host.querySelector("textarea")!;
   const find = host.querySelector('[role="search"] input') as InstanceType<typeof browser.HTMLInputElement>;
   await act(async () => {
@@ -131,7 +135,7 @@ test("repeating Find scrolls back to a single result on a long line", async t =>
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
 
   const source = "-- " + " ".repeat(200) + "target";
-  await act(async () => root.render(<SqlEditor value={source} onChange={() => {}} />));
+  await act(async () => root.render(<TestEditor value={source} onChange={() => {}} />));
   const editor = host.querySelector("textarea")!;
   const find = host.querySelector('[role="search"] input') as InstanceType<typeof browser.HTMLInputElement>;
   Object.defineProperty(editor, "clientWidth", { value: 500 });

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import { Window } from 'happy-dom';
 import { act } from 'react';
+import { EMPTY_WORKSHEET_FIND, type WorksheetFindState } from '../utils/worksheetMarks';
 
 const browser = new Window({ url: 'http://localhost' });
 for (const name of ['window', 'document', 'navigator', 'HTMLElement', 'Event', 'localStorage', 'sessionStorage', 'ResizeObserver'] as const) {
@@ -31,14 +32,21 @@ test('worksheets inherit, independently select, restore and persist their connec
     await mount();
     const first = studio.activeTabId;
     assert.equal(studio.activeConnId, 'a');
+    const firstFind: WorksheetFindState = { query: 'customer', color: 'Pink', marks: [{ text: 'customer', mode: 'word', color: 'Green' }] };
+    await act(async () => studio.setWorksheetFind(firstFind));
     await act(async () => studio.openSqlWorksheet('', 'Worksheet 2'));
     const second = studio.activeTabId;
     assert.equal(studio.activeConnId, 'a');
+    assert.deepEqual(studio.worksheetFind, EMPTY_WORKSHEET_FIND);
+    const secondFind: WorksheetFindState = { query: 'sales', color: 'Blue', marks: [] };
+    await act(async () => studio.setWorksheetFind(secondFind));
     await act(async () => studio.setActiveConnId('b'));
     await act(async () => studio.setActiveTabId(first));
     assert.equal(studio.activeConnId, 'a');
+    assert.deepEqual(studio.worksheetFind, firstFind);
     await act(async () => studio.setActiveTabId(second));
     assert.equal(studio.activeConnId, 'b');
+    assert.deepEqual(studio.worksheetFind, secondFind);
     await act(async () => studio.openTab('worksheet', 'Worksheet 3', 'unique'));
     assert.equal(studio.activeConnId, 'b');
     await act(async () => studio.setActiveConnId('a'));
@@ -52,6 +60,7 @@ test('worksheets inherit, independently select, restore and persist their connec
     await mount();
     assert.equal(studio.activeTabId, second);
     assert.equal(studio.activeConnId, 'b');
+    assert.deepEqual(studio.worksheetFind, EMPTY_WORKSHEET_FIND);
     await act(async () => studio.setActiveTabId(first));
     assert.equal(studio.activeConnId, 'a');
     await act(async () => studio.openSqlWorksheet('SELECT 1 FROM dual', 'AI proposal', 'b'));
@@ -59,6 +68,10 @@ test('worksheets inherit, independently select, restore and persist their connec
     assert.equal(studio.sql, 'SELECT 1 FROM dual');
     await act(async () => studio.setActiveTabId(first));
     assert.equal(studio.activeConnId, 'a');
+    for (const tab of studio.tabs.filter(tab => tab.id !== first)) await act(async () => studio.closeTab(tab.id));
+    await act(async () => studio.setWorksheetFind(firstFind));
+    await act(async () => studio.closeTab(first));
+    assert.deepEqual(studio.worksheetFind, EMPTY_WORKSHEET_FIND);
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -85,6 +98,7 @@ test('query result font controls open above the bottom edge and fit within the v
   });
   const studio = {
     connections: [], sql: 'SELECT 1 FROM dual', worksheetMenuFontSize: 8,
+    worksheetFind: EMPTY_WORKSHEET_FIND, setWorksheetFind: () => {},
     result: { columns: ['VALUE'], rows: [[1]], statement: 'SELECT 1 FROM dual', durationMs: 1, rowsReturned: 1 },
   } as unknown as ReturnType<typeof useStudio>;
   try {

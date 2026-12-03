@@ -196,7 +196,7 @@ export default function SqlWorksheet() {
       {/* editor */}
       <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden">
         <div hidden={expanded} style={{ height: `${editorPct}%` }} className="min-h-24 min-w-0 shrink-0 overflow-hidden">
-          <SqlEditor value={s.sql} onChange={s.setSql} errorLine={errorLine} onSelectionChange={(start, end) => { s.setSqlSelection(start, end); setSelection({start, end, source: s.sql}); }} onRun={runSql} historyKey={s.activeTabId} />
+          <SqlEditor value={s.sql} onChange={s.setSql} find={s.worksheetFind} onFindChange={s.setWorksheetFind} errorLine={errorLine} onSelectionChange={(start, end) => { s.setSqlSelection(start, end); setSelection({start, end, source: s.sql}); }} onRun={runSql} historyKey={s.activeTabId} />
         </div>
 
         {/* splitter */}

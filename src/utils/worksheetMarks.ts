@@ -8,6 +8,8 @@ export const MARK_COLORS = {
 
 export type MarkColor = keyof typeof MARK_COLORS;
 export type WorksheetMark = { text: string; mode: "text" | "word"; color: MarkColor };
+export type WorksheetFindState = { query: string; color: MarkColor; marks: WorksheetMark[] };
+export const EMPTY_WORKSHEET_FIND: WorksheetFindState = { query: "", color: "Yellow", marks: [] };
 type Match = { start: number; end: number };
 type Decoration = Match & { color?: MarkColor; find?: "match" | "active" };
 
