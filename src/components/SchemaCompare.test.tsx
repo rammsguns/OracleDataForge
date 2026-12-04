@@ -444,6 +444,22 @@ test("connection picker sorts and filters without changing selection, and suppor
   await act(async () => reopened.dispatchEvent(historyKey));
   assert.equal(historyKey.defaultPrevented, false);
   assert.equal(browser.document.activeElement, reopened);
+
+  const typeSearch = async (text: string) => act(async () => {
+    setValue.call(reopened, text);
+    reopened.dispatchEvent(new browser.Event("input", { bubbles: true }));
+  });
+  await typeSearch("BILL");
+  const matchingHistory = new browser.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  await act(async () => reopened.dispatchEvent(matchingHistory));
+  assert.equal(matchingHistory.defaultPrevented, false);
+  assert.equal(browser.document.activeElement, reopened);
+
+  await typeSearch("west");
+  const noHistory = new browser.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  await act(async () => reopened.dispatchEvent(noHistory));
+  assert.equal(noHistory.defaultPrevented, true);
+  assert.equal(browser.document.activeElement?.getAttribute("data-connection-option"), "a");
 });
 
 test("changing source through the enhanced picker invalidates the old object inventory", async t => {
