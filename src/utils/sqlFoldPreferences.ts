@@ -5,6 +5,13 @@ export interface FoldSpan {
   to: number;
 }
 
+export interface FoldViewport {
+  anchor: number;
+  head: number;
+  top: number;
+  left: number;
+}
+
 interface FoldPreference {
   sourceId: string;
   spans: FoldSpan[];
@@ -24,6 +31,7 @@ export const plsqlFoldKey = (identity: string) => JSON.stringify(["plsql", ident
 
 const fileFoldKey = (fileName: string) => JSON.stringify(["sql-file", fileName]);
 const memory = new Map<string, FoldPreference[]>();
+const viewports = new Map<string, { sourceId: string; viewport: FoldViewport }>();
 
 function load(key: string): FoldPreference[] {
   const cached = memory.get(key);
@@ -65,9 +73,26 @@ export function saveSqlFolds(key: string | undefined, source: string, spans: Fol
   }
 }
 
+export function readFoldViewport(key: string | undefined, source: string) {
+  const saved = key ? viewports.get(key) : undefined;
+  return saved?.sourceId === fingerprint(source) ? saved.viewport : undefined;
+}
+
+export function saveFoldViewport(key: string | undefined, source: string, viewport: FoldViewport) {
+  if (!key) return;
+  const sourceId = fingerprint(source);
+  // A worksheet's close handler can remove its preferences before the editor unmounts.
+  if (!load(key).some(entry => entry?.sourceId === sourceId && entry.spans?.length)) return;
+  viewports.delete(key);
+  viewports.set(key, { sourceId, viewport });
+  const oldest = viewports.keys().next().value;
+  if (viewports.size > 64 && oldest) viewports.delete(oldest);
+}
+
 export function forgetWorksheetFolds(tabId: string) {
   const key = worksheetFoldKey(tabId);
   memory.delete(key);
+  viewports.delete(key);
   try { localStorage.removeItem(STORAGE_PREFIX + key); }
   catch { /* A closed tab can still be removed with browser storage disabled. */ }
 }

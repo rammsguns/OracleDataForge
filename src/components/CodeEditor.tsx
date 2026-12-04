@@ -564,6 +564,7 @@ const CodeEditor = forwardRef<
         </div>
       {folding.active && folding.initialFolds && <FoldedSqlEditor key={storageKey} value={value} readOnly={readOnly} ariaLabel={(ariaLabel ?? "Code editor") + " (folded)"}
         initialFolds={folding.initialFolds} entry={folding.entry} focusOnMount={folding.focusOnMount}
+        onUnmount={folding.rememberViewport}
         onFoldChange={folding.remember} control={foldedEditor}
         classes={CLS} fontSize={editor.fontSize} lineHeight={LINE_H} paintMarks={paintFoldedMarks}
         onEdit={(next, previous, selection) => {

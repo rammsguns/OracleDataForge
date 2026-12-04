@@ -1,12 +1,13 @@
-import { Annotation, Compartment, EditorSelection, EditorState, Facet, countColumn, type ChangeSet } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, Facet, Prec, countColumn, type ChangeSet } from "@codemirror/state";
 import { defaultKeymap, indentMore, indentLess, temporarilySetTabFocusMode } from "@codemirror/commands";
 import { codeFolding, foldEffect, foldGutter, foldedRanges, foldKeymap, foldService, indentUnit } from "@codemirror/language";
 import { Decoration, EditorView, ViewPlugin, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
-import { useLayoutEffect, useRef, type CSSProperties, type KeyboardEventHandler, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEventHandler, type RefObject } from "react";
 import { tokenize } from "../utils/sql";
 import { sqlFoldRanges, sqlSourceLines, type SqlFoldRange } from "../utils/sqlFolding";
-import { sqlTextOffsets } from "../utils/sqlReading";
-import type { FoldSpan } from "../utils/sqlFoldPreferences";
+import { indexSqlReading, sqlParenthesisMarks, sqlTextOffsets } from "../utils/sqlReading";
+import type { FoldSpan, FoldViewport } from "../utils/sqlFoldPreferences";
+import { completionPlacement, useCompletion } from "./useCodeCompletion";
 import { CODE_INDENT, CODE_INDENT_WIDTH } from "./useEditorIndentation";
 
 export interface FoldedSqlControl {
@@ -30,7 +31,8 @@ interface Props {
   initialFolds: FoldSpan[];
   focusOnMount: boolean;
   onFoldChange: (source: string, spans: FoldSpan[], updateFile: boolean) => void;
-  entry: { top: number; left: number; anchor: number; head: number };
+  entry: FoldViewport;
+  onUnmount: (source: string, viewport: FoldViewport) => void;
   control: RefObject<FoldedSqlControl | null>;
   classes: Record<string, string>;
   fontSize: number;
@@ -38,6 +40,7 @@ interface Props {
   paintMarks: FoldedSqlPaint;
   onEdit: (value: string, previous: { from: number; to: number }, selection: { from: number; to: number }) => void;
   onSelection: (selection: Selection) => void;
+  onDoubleClick?: (start: number, end: number) => void;
   onUnfoldLast: () => void;
   onKeyDown: KeyboardEventHandler<HTMLDivElement>;
 }
@@ -82,6 +85,12 @@ export type FoldedSqlPaint = (from: number, to: number, visible: SourceRange[]) 
   (SourceRange & { attributes: Record<string, string> })[];
 
 const marks = Facet.define<{ source: string; paint: FoldedSqlPaint }>();
+const parentheses = Facet.define<ReturnType<typeof indexSqlReading>>();
+const paintParentheses = EditorView.decorations.compute([parentheses, "selection"], state => {
+  const group = state.facet(parentheses)[0]?.groupAt(state.selection.main.head)?.group;
+  return Decoration.set(sqlParenthesisMarks(group).flatMap(({ from, to, kind }) => from < to
+    ? [Decoration.mark({ attributes: { "data-sql-parenthesis": kind } }).range(from, to)] : []));
+});
 const paintVisibleMarks = ViewPlugin.fromClass(class {
   decorations;
   constructor(view: EditorView) {
@@ -190,7 +199,30 @@ export default function FoldedSqlEditor(props: Props) {
   const lastSelection = useRef<{ raw: string; anchor: number; head: number } | null>(null);
   const access = useRef(new Compartment());
   const markConfig = useRef(new Compartment());
+  const completionConfig = useRef(new Compartment());
   const accessMode = (readOnly: boolean) => [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
+  const source = useMemo(() => props.value.replace(/\r\n?/g, "\n"), [props.value]);
+  const completion = useCompletion(source, {
+    caret: () => {
+      const selection = editor.current?.state.selection.main;
+      return selection?.empty ? selection.head : undefined;
+    },
+    place: (_source, caret) => {
+      const view = editor.current!;
+      const bounds = view.dom.getBoundingClientRect();
+      const coords = view.coordsAtPos(caret);
+      return completionPlacement(coords ? coords.left - bounds.left : 0, coords ? coords.bottom - bounds.top : 0,
+        view.dom.clientWidth, view.dom.clientHeight);
+    },
+    replace: (from, to, text) => {
+      const view = editor.current!;
+      view.focus();
+      view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length },
+        scrollIntoView: true, userEvent: "input.complete" });
+    },
+  }, props.readOnly);
+  const completionRef = useRef(completion);
+  completionRef.current = completion;
 
   const reportSelection = (view: EditorView) => {
     const { anchor, head, from, to } = view.state.selection.main;
@@ -205,6 +237,8 @@ export default function FoldedSqlEditor(props: Props) {
   useLayoutEffect(() => {
     if (!host.current) return;
     const initial = latest.current;
+    const ownerWindow = host.current.ownerDocument.defaultView ?? window;
+    let completionFrame = 0;
     const foldRanges = new WeakMap<EditorState["doc"], Map<number, SqlFoldRange>>();
     const remember = (current: EditorState, updateFile = true) => {
       const spans: FoldSpan[] = [];
@@ -216,11 +250,27 @@ export default function FoldedSqlEditor(props: Props) {
       extensions: [
         editorTheme,
         EditorView.contentAttributes.of({ "aria-label": initial.ariaLabel, spellcheck: "false" }),
+        completionConfig.current.of([]),
         access.current.of(accessMode(!!initial.readOnly)),
         EditorState.tabSize.of(CODE_INDENT_WIDTH), indentUnit.of(CODE_INDENT),
         lineNumbers(), foldGutter({ markerDOM: foldMarker }), foldConfig,
+        Prec.highest(EditorView.domEventHandlers({
+          keydown: event => completionRef.current.onKeyDown(event),
+          mousedown: () => { completionRef.current.close(); },
+          blur: () => { completionRef.current.close(); },
+          scroll: () => { completionRef.current.close(); },
+          compositionstart: () => { completionRef.current.startComposition(); },
+          compositionend: () => { completionRef.current.endComposition(); },
+          dblclick: (_event, view) => {
+            const { from, to } = view.state.selection.main;
+            const offsets = sqlTextOffsets(raw.current);
+            latest.current.onDoubleClick?.(offsets.toSourceOffset(from), offsets.toSourceOffset(to));
+          },
+        })),
         foldedKeys, protectFolds, highlightActiveLine(), highlightActiveLineGutter(),
         markConfig.current.of(marks.of({ source: initial.value, paint: initial.paintMarks })), paintVisibleMarks,
+        parentheses.compute(["doc"], current => indexSqlReading(current.doc.toString(), !!initial.worksheet)),
+        paintParentheses,
         foldService.of((current, lineStart) => {
           let candidates = foldRanges.get(current.doc);
           if (!candidates) {
@@ -252,6 +302,17 @@ export default function FoldedSqlEditor(props: Props) {
           if (update.docChanged && !update.transactions.some(transaction => transaction.annotation(externalUpdate))) {
             raw.current = applyEdits(raw.current, update.changes);
             latest.current.onEdit(raw.current, update.startState.selection.main, update.state.selection.main);
+            ownerWindow.cancelAnimationFrame(completionFrame);
+            if (update.transactions.some(transaction => transaction.isUserEvent("input.type"))) {
+              const { view, state } = update;
+              completionFrame = ownerWindow.requestAnimationFrame(() => {
+                if (view.hasFocus && view.state.doc === state.doc && view.state.selection.eq(state.selection)) {
+                  completionRef.current.suggest(state.doc.toString());
+                }
+              });
+            } else {
+              completionRef.current.close();
+            }
           } else if (update.selectionSet && raw.current === latest.current.value) {
             reportSelection(update.view);
           }
@@ -303,6 +364,11 @@ export default function FoldedSqlEditor(props: Props) {
     remember(view.state, false);
     reportSelection(view);
     return () => {
+      ownerWindow.cancelAnimationFrame(completionFrame);
+      const { anchor, head } = view.state.selection.main;
+      if (foldedRanges(view.state).size) initial.onUnmount(raw.current, {
+        anchor, head, top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft,
+      });
       initial.control.current = null;
       editor.current = null;
       view.destroy();
@@ -331,7 +397,20 @@ export default function FoldedSqlEditor(props: Props) {
     }
   }, [props.readOnly]);
 
-  return <div ref={host} role="region" aria-label="Folded code" className="absolute inset-0"
+  const { "aria-controls": suggestions, "aria-activedescendant": activeSuggestion } = completion.attributes;
+  useLayoutEffect(() => {
+    const view = editor.current;
+    if (!view) return;
+    const attributes: Record<string, string> = { "aria-autocomplete": "list" };
+    if (suggestions) attributes["aria-controls"] = suggestions;
+    if (activeSuggestion) attributes["aria-activedescendant"] = activeSuggestion;
+    view.dispatch({ effects: completionConfig.current.reconfigure(EditorView.contentAttributes.of(attributes)) });
+  }, [suggestions, activeSuggestion]);
+
+  return <div role="region" aria-label="Folded code" className="absolute inset-0"
     style={{ fontSize: props.fontSize, "--folded-line-height": props.lineHeight + "px" } as CSSProperties}
-    onKeyDown={props.onKeyDown} />;
+    onKeyDown={props.onKeyDown}>
+    <div ref={host} className="absolute inset-0" />
+    {completion.popup}
+  </div>;
 }

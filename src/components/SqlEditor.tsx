@@ -389,6 +389,7 @@ export default function SqlEditor({
       </div>
       {folding.active && folding.initialFolds && <FoldedSqlEditor key={storageKey} value={value} worksheet ariaLabel={"SQL editor (folded)"}
         initialFolds={folding.initialFolds} entry={folding.entry} focusOnMount={folding.focusOnMount}
+        onUnmount={folding.rememberViewport}
         onFoldChange={folding.remember} control={foldedEditor}
         classes={CLS} fontSize={editor.fontSize} lineHeight={LINE_H} paintMarks={paintFoldedMarks}
         onEdit={(next, previous, selection) => {
@@ -401,6 +402,10 @@ export default function SqlEditor({
           reading.syncCaret();
           undoHistory.syncRange(Math.min(anchor, head), Math.max(anchor, head));
           onSelectionChange?.(sourceStart, sourceEnd);
+        }}
+        onDoubleClick={(start, end) => {
+          const word = selectedWorksheetWord(value, start, end);
+          if (word) addMark(word, "word");
         }}
         onUnfoldLast={folding.resume}
         onKeyDown={event => { undoHistory.onKeyDown(event); }} />}

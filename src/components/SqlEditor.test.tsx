@@ -477,6 +477,61 @@ test("consecutive CTEs remain foldable when their closing and opening share a li
 });
 
 for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]] as const) {
+  test(name + " keeps completions and parenthesis highlighting in visible folded code", async t => {
+    const host = browser.document.createElement("div");
+    browser.document.body.append(host);
+    const root = createRoot(host as unknown as HTMLElement);
+    t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+    const source = "BEGIN\n  NULL;\nEND;\nSELECT NVL(2, 0), DBMS_OUTPUT.P FROM dual;";
+    let written = source;
+    function ControlledEditor() {
+      const [value, setValue] = useState(source);
+      return <Editor value={value} onChange={next => { written = next; setValue(next); }} />;
+    }
+    await act(async () => root.render(<ControlledEditor />));
+    const collapse = host.querySelector('[aria-label="Collapse BEGIN/END block, lines 1–3"]') as InstanceType<typeof browser.HTMLButtonElement>;
+    await act(async () => collapse.click());
+    const preview = host.querySelector('[aria-label="Folded code"]')!;
+    const view = EditorView.findFromDOM(preview.querySelector(".cm-editor") as unknown as HTMLElement)!;
+    view.coordsAtPos = () => ({ left: 20, right: 21, top: 30, bottom: 48 });
+    const press = (key: string, options = {}) => act(async () => {
+      view.contentDOM.dispatchEvent(new browser.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }) as unknown as KeyboardEvent);
+    });
+    await act(async () => view.dispatch({ selection: { anchor: source.indexOf("2,") + 1 } }));
+    assert.equal(preview.querySelector('[data-sql-parenthesis="open"]')?.textContent, "(");
+    assert.equal([...preview.querySelectorAll('[data-sql-parenthesis="inside"]')].map(mark => mark.textContent).join(""), "2, 0");
+    assert.equal(preview.querySelector('[data-sql-parenthesis="close"]')?.textContent, ")");
+
+    const caret = source.indexOf("OUTPUT.P") + "OUTPUT.P".length;
+    await act(async () => view.dispatch({ selection: { anchor: caret } }));
+    assert.equal(preview.querySelector('[data-sql-parenthesis="open"]'), null);
+    await press(" ", { code: "Space", ctrlKey: true });
+    assert.match(preview.querySelector('[role="listbox"]')?.textContent ?? "", /PUT_LINE/);
+    await press("Escape");
+    assert.equal(preview.querySelector('[role="listbox"]'), null);
+
+    await act(async () => {
+      view.dispatch({ changes: { from: caret, insert: "U" }, selection: { anchor: caret + 1 }, userEvent: "input.type" });
+      await new Promise<void>(resolve => browser.requestAnimationFrame(() => resolve()));
+    });
+    assert.match(preview.querySelector('[role="listbox"]')?.textContent ?? "", /PUT_LINE/);
+    await press("Tab");
+    assert.equal(written, source.replace("OUTPUT.P", "OUTPUT.PUT_LINE"));
+    assert.equal(preview.querySelector('[role="listbox"]'), null);
+    assert.equal(foldedRanges(view.state).size, 1);
+
+    if (name === "Worksheet") {
+      const word = written.lastIndexOf("dual");
+      await act(async () => {
+        view.dispatch({ selection: { anchor: word, head: word + 4 } });
+        view.contentDOM.dispatchEvent(new browser.MouseEvent("dblclick", { bubbles: true }) as unknown as MouseEvent);
+      });
+      assert.equal(preview.querySelector('[data-worksheet-mark]')?.textContent, "dual");
+    }
+  });
+}
+
+for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]] as const) {
   test(name + " restores separate nested folds after switching tabs and remounting", async t => {
     const host = browser.document.createElement("div");
     browser.document.body.append(host);
@@ -513,16 +568,30 @@ for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]]
     await act(async () => activeView.dispatch({ effects: foldEffect.of(outer) }));
     const both = ranges();
     assert.equal(both.length, 2);
+    const end = activeView.state.doc.line(5);
+    const firstSelection = { anchor: end.to, head: end.from };
+    await act(async () => activeView.dispatch({ selection: firstSelection }));
+    activeView.scrollDOM.scrollTop = 22;
+    activeView.scrollDOM.scrollLeft = 36;
 
     await render(second);
     assert.equal(view(), undefined);
     await collapse("Collapse BEGIN/END block, lines 1–5");
     const outerOnly = ranges();
     assert.equal(outerOnly.length, 1);
+    const secondView = view()!;
+    await act(async () => secondView.dispatch({ selection: { anchor: 1 } }));
+    secondView.scrollDOM.scrollLeft = 15;
     await render(first);
     assert.deepEqual(ranges(), both);
+    assert.equal(view()!.state.selection.main.anchor, firstSelection.anchor);
+    assert.equal(view()!.state.selection.main.head, firstSelection.head);
+    assert.equal(view()!.scrollDOM.scrollTop, 22);
+    assert.equal(view()!.scrollDOM.scrollLeft, 36);
     await render(second);
     assert.deepEqual(ranges(), outerOnly);
+    assert.equal(view()!.state.selection.main.head, 1);
+    assert.equal(view()!.scrollDOM.scrollLeft, 15);
 
     await act(async () => root.render(null));
     await render(first, "");

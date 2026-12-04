@@ -1,13 +1,21 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
+import { lazy, Suspense, useLayoutEffect, useMemo, useState, type ComponentProps, type RefObject } from "react";
 import { sqlFoldRanges, sqlSourceLines, type SqlFoldRange } from "../utils/sqlFolding";
-import { readSqlFolds, saveSqlFolds, type FoldSpan } from "../utils/sqlFoldPreferences";
+import { readFoldViewport, readSqlFolds, saveFoldViewport, saveSqlFolds, type FoldSpan, type FoldViewport } from "../utils/sqlFoldPreferences";
 import { sqlTextOffsets } from "../utils/sqlReading";
 import { CODE_INDENT_WIDTH } from "./useEditorIndentation";
 
 const TOP = 10;
 const LEFT = 12;
 const OVERSCAN = 20;
+const INITIAL_VIEWPORT = { top: 0, left: 0, anchor: 0, head: 0 };
+
+interface FoldSession {
+  key?: string;
+  spans: FoldSpan[];
+  focus: boolean;
+  entry: FoldViewport;
+}
 
 const EditableFold = lazy(() => import("./FoldedSqlEditor"));
 
@@ -50,23 +58,26 @@ export function useSqlFolding({
 }) {
   const ranges = useMemo(() => sqlFoldRanges(source, !!worksheet), [source, worksheet]);
   const lines = useMemo(() => sqlSourceLines(source, CODE_INDENT_WIDTH), [source]);
-  const [session, setSession] = useState<{ key?: string; spans: FoldSpan[]; focus: boolean }>();
+  const [session, setSession] = useState<FoldSession>();
   const current = session && session.key === storageKey ? session : undefined;
-  const saved = useMemo(() => current ? undefined : readSqlFolds(storageKey, source, fileName),
-    [current, storageKey, source, fileName]);
-  const initialFolds = current?.spans ?? saved;
+  const saved = useMemo(() => {
+    if (current) return;
+    const spans = readSqlFolds(storageKey, source, fileName);
+    if (spans?.length) return {
+      key: storageKey, spans, focus: false, entry: readFoldViewport(storageKey, source) ?? INITIAL_VIEWPORT,
+    };
+  }, [current, storageKey, source, fileName]);
+  const activeSession = current ?? saved;
+  const initialFolds = activeSession?.spans;
   const active = !!initialFolds?.length;
   useLayoutEffect(() => {
     // Source can arrive asynchronously after an object tab opens. Pin the restored
     // spans once available so editing the loaded source won't remount the editor.
     if (current) return;
-    if (saved?.length) setSession({ key: storageKey, spans: saved, focus: false });
+    if (saved) setSession(saved);
     else if (session) setSession(undefined);
   }, [current, saved, session, storageKey]);
   const [guideWindow, setGuideWindow] = useState({ from: 0, to: 60 });
-  const manualEntry = useRef({ top: 0, left: 0, anchor: 0, head: 0 });
-  const entry = current?.focus ? manualEntry.current : { top: 0, left: 0, anchor: 0, head: 0 };
-
   const remember = (nextSource: string, spans: FoldSpan[], updateFile = true) =>
     saveSqlFolds(storageKey, nextSource, spans, updateFile ? fileName : undefined);
 
@@ -79,7 +90,7 @@ export function useSqlFolding({
   const expandAll = () => {
     if (!active) return;
     remember(source, []);
-    setSession({ key: storageKey, spans: [], focus: false });
+    setSession({ key: storageKey, spans: [], focus: false, entry: INITIAL_VIEWPORT });
   };
 
   const resume = () => {
@@ -96,9 +107,10 @@ export function useSqlFolding({
 
   const collapse = (range: SqlFoldRange) => {
     const ta = textarea.current;
+    let entry = INITIAL_VIEWPORT;
     if (ta) {
       const forward = ta.selectionDirection !== "backward";
-      manualEntry.current = { top: ta.scrollTop, left: ta.scrollLeft,
+      entry = { top: ta.scrollTop, left: ta.scrollLeft,
         anchor: forward ? ta.selectionStart : ta.selectionEnd,
         head: forward ? ta.selectionEnd : ta.selectionStart };
     }
@@ -106,11 +118,15 @@ export function useSqlFolding({
     const span = { from: toCaretOffset(range.start), to: toCaretOffset(lines[range.lastLine].start) - 1 };
     if (span.from >= span.to) return;
     remember(source, [span]);
-    setSession({ key: storageKey, spans: [span], focus: true });
+    setSession({ key: storageKey, spans: [span], focus: true, entry });
   };
 
   const guides = lines.slice(guideWindow.from, guideWindow.to).map(({ indent }, index) =>
     <IndentGuides key={guideWindow.from + index} indent={indent} top={TOP + (guideWindow.from + index) * lineHeight} height={lineHeight} />);
 
-  return { active, initialFolds, ranges, entry, focusOnMount: current?.focus ?? false, syncGuides, guides, remember, resume, collapse };
+  return {
+    active, initialFolds, ranges, entry: activeSession?.entry ?? INITIAL_VIEWPORT,
+    focusOnMount: activeSession?.focus ?? false, syncGuides, guides, remember, resume, collapse,
+    rememberViewport: (value: string, viewport: FoldViewport) => saveFoldViewport(storageKey, value, viewport),
+  };
 }

@@ -6,6 +6,17 @@ interface ParenthesisGroup {
   parent?: ParenthesisGroup;
 }
 
+export function sqlParenthesisMarks(group: ParenthesisGroup | undefined) {
+  if (!group) return [];
+  const { start, end } = group;
+  if (end === undefined) return [{ from: start, to: start + 1, kind: "unmatched" }] as const;
+  return [
+    { from: start, to: start + 1, kind: "open" },
+    { from: start + 1, to: end, kind: "inside" },
+    { from: end, to: end + 1, kind: "close" },
+  ] as const;
+}
+
 function countBefore(offsets: number[], target: number) {
   let low = 0;
   let high = offsets.length;

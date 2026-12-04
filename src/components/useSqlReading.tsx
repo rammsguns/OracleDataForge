@@ -1,6 +1,6 @@
 import { countColumn } from "@codemirror/state";
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
-import { indexSqlReading } from "../utils/sqlReading";
+import { indexSqlReading, sqlParenthesisMarks } from "../utils/sqlReading";
 import { CODE_INDENT_WIDTH } from "./useEditorIndentation";
 
 const EDITOR_PADDING = 10;
@@ -56,6 +56,7 @@ export function useSqlReading({
   const group = active?.group;
   const open = group?.start;
   const close = group?.end;
+  const marks = sqlParenthesisMarks(group);
 
   const navigate = (start: number, end: number, boundary: number) => {
     if (navigateFolded?.(start, end)) return;
@@ -101,11 +102,7 @@ export function useSqlReading({
         : piece);
     };
     append(from, open);
-    append(open, open + 1, close === undefined ? "unmatched" : "open");
-    if (close !== undefined) {
-      append(open + 1, close, "inside");
-      append(close, close + 1, "close");
-    }
+    for (const mark of marks) append(mark.from, mark.to, mark.kind);
     append((close ?? open) + 1, to);
     return parts;
   };
