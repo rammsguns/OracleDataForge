@@ -615,6 +615,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
             onCompile={editable ? () => compile([showingBody ? "body" : "spec"]) : undefined}
             ariaLabel={`${effType ?? "Object"} ${object} source`}
             historyKey={hasParts ? `${memKey}:${showingBody ? "body" : "spec"}` : memKey}
+            foldKey={JSON.stringify([connId, owner ?? null, effType ?? null, object, hasParts ? (showingBody ? "body" : "spec") : null])}
           />
         </div>
       )}

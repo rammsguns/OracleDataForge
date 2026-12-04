@@ -1,12 +1,12 @@
 /** Mask Oracle literals and comments while preserving offsets and line breaks. */
-export function maskWorksheetSql(sql: string, maskLiterals = true): string {
+export function maskWorksheetSql(sql: string, maskLiterals = true, includeAnnotations = true): string {
   const chars = sql.split('');
   const blank = (a: number, b: number) => { for (let j = a; j < b; j++) if (chars[j] !== '\n' && chars[j] !== '\r') chars[j] = ' '; };
   for (let i = 0; i < sql.length;) {
     const start = i;
     // Annotation text is not SQL: an apostrophe here must not open a literal
     // that masks the following statements. Retain the command for range parsing.
-    const annotation = (i === 0 || sql[i - 1] === '\n')
+    const annotation = includeAnnotations && (i === 0 || sql[i - 1] === '\n')
       ? /^[ \t]*(?:REM(?:ARK)?|PROMPT)\b/i.exec(sql.slice(i)) : null;
     if (annotation) {
       const end = sql.indexOf('\n', i);

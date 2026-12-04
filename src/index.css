@@ -205,6 +205,72 @@ kbd {
 }
 .horizontal-scrollbar input:disabled { opacity: .4; cursor: default; }
 .worksheet-sql-input { overflow-x: hidden; overflow-y: auto; }
+.sql-editor-current-line, [data-sql-current-line] {
+  background-color: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.sql-editor-current-line {
+  transform: translateX(var(--sql-editor-scroll-left, 0px));
+}
+[data-sql-current-line] {
+  box-shadow: inset 2px 0 var(--accent);
+}
+[data-sql-parenthesis="inside"] {
+  background-color: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+[data-sql-parenthesis="open"], [data-sql-parenthesis="close"], [data-sql-parenthesis="unmatched"] {
+  --parenthesis-color: var(--accent);
+  background-color: color-mix(in srgb, var(--parenthesis-color) 27%, transparent);
+  outline: 1px solid var(--parenthesis-color);
+  outline-offset: -1px;
+  border-radius: 2px;
+}
+[data-sql-parenthesis="unmatched"] {
+  --parenthesis-color: var(--err);
+}
+
+.sql-fold-gutter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18px;
+  align-items: center;
+  column-gap: 3px;
+}
+.sql-fold-toggle {
+  display: grid;
+  place-items: center;
+  border-radius: 3px;
+  color: var(--ink-mute);
+}
+.sql-fold-toggle:hover, .sql-fold-toggle:focus-visible {
+  background: var(--panel3);
+  color: var(--accent-hi);
+}
+.sql-indent-guide {
+  position: absolute;
+  pointer-events: none;
+  background: repeating-linear-gradient(to right, color-mix(in srgb, var(--editor-fg, var(--ink)) 19%, transparent) 0 1px, transparent 1px 2ch);
+}
+.cm-line[data-sql-indent-guide]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 12px;
+  width: var(--sql-indent-guide-width);
+  pointer-events: none;
+  background: repeating-linear-gradient(to right, color-mix(in srgb, var(--editor-fg, var(--ink)) 19%, transparent) 0 1px, transparent 1px 2ch);
+}
+.sql-fold-placeholder {
+  margin: 0 3px;
+  padding: 0 3px;
+  border-radius: 3px;
+  color: var(--accent-hi);
+  background: var(--accent-dim);
+  line-height: inherit;
+}
+.sql-fold-placeholder:hover, .sql-fold-placeholder:focus-visible {
+  background: var(--panel3);
+}
+
 [data-worksheet-mark] {
   background-color: color-mix(in srgb, var(--worksheet-mark-color) 35%, transparent);
   box-shadow: inset 0 -1px var(--worksheet-mark-color);

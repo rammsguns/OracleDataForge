@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import { Window } from "happy-dom";
+import { sqlFoldRanges } from "../utils/sqlFolding";
 import { act, useState, type ComponentProps } from "react";
 import { EMPTY_WORKSHEET_FIND, worksheetDecorations, worksheetMatches, worksheetViewportRanges } from "../utils/worksheetMarks";
 
 const browser = new Window({ url: "http://localhost" });
-for (const name of ["window", "document", "navigator", "HTMLElement", "ResizeObserver", "Event", "MouseEvent", "KeyboardEvent", "localStorage"] as const) {
+for (const name of ["window", "document", "navigator", "HTMLElement", "MutationObserver", "ResizeObserver", "Event", "MouseEvent", "KeyboardEvent", "localStorage"] as const) {
   Object.defineProperty(globalThis, name, { value: name === "window" ? browser : browser[name], configurable: true });
 }
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true });
+Object.defineProperty(globalThis, "requestAnimationFrame", { value: browser.requestAnimationFrame.bind(browser), configurable: true });
 const { createRoot } = await import("react-dom/client");
+const { EditorView } = await import("@codemirror/view");
+const { foldedRanges, foldable, foldEffect, unfoldEffect } = await import("@codemirror/language");
 const { default: SqlEditor } = await import("./SqlEditor");
+const { default: CodeEditor } = await import("./CodeEditor");
 function TestEditor(props: Omit<ComponentProps<typeof SqlEditor>, "find" | "onFindChange">) {
   const [find, setFind] = useState(EMPTY_WORKSHEET_FIND);
   return <SqlEditor {...props} find={find} onFindChange={setFind} />;
@@ -173,4 +178,397 @@ test("dense horizontal columns keep wide and combining Unicode matches in view",
     assert.equal(highlighted[0]?.start, line.indexOf("a"));
     assert.ok(highlighted.length < 100);
   }
+});
+
+for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]] as const) {
+  test(name + " aligns Tab stops and indents selections without replacing code", async t => {
+    const host = browser.document.createElement("div");
+    browser.document.body.append(host);
+    const root = createRoot(host as unknown as HTMLElement);
+    t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+    const source = "BEGIN\n\tNULL;\n NULL;\nEND;";
+    function ControlledEditor() {
+      const [value, setValue] = useState(source);
+      return <Editor value={value} onChange={setValue} />;
+    }
+    await act(async () => root.render(<ControlledEditor />));
+    const editor = host.querySelector("textarea")!;
+    await act(async () => editor.focus());
+    const press = async (key: string, options = {}) => {
+      const event = new browser.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
+      await act(async () => { editor.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    const selection = () => [editor.selectionStart, editor.selectionEnd];
+
+    editor.setSelectionRange(1, 1);
+    assert.equal(await press("Tab"), true);
+    assert.equal(editor.value, "B EGIN\n\tNULL;\n NULL;\nEND;");
+    assert.deepEqual(selection(), [2, 2]);
+
+    const start = editor.value.indexOf("\n") + 1;
+    const end = editor.value.indexOf("END;");
+    editor.setSelectionRange(start, end, "backward");
+    assert.equal(await press("Tab"), true);
+    assert.equal(editor.value, "B EGIN\n  \tNULL;\n   NULL;\nEND;");
+    assert.deepEqual(selection(), [start, end + 4]);
+    assert.equal(editor.selectionDirection, "backward");
+
+    await press("Tab", { shiftKey: true });
+    assert.equal(editor.value, "B EGIN\n\tNULL;\n NULL;\nEND;");
+    assert.deepEqual(selection(), [start, end]);
+    await press("Tab", { shiftKey: true });
+    assert.equal(editor.value, "B EGIN\nNULL;\nNULL;\nEND;");
+    assert.deepEqual(selection(), [start, end - 2]);
+
+    await press("z", { ctrlKey: true });
+    await act(async () => { await new Promise<void>(resolve => browser.requestAnimationFrame(() => resolve())); });
+    assert.equal(editor.value, "B EGIN\n\tNULL;\n NULL;\nEND;");
+    assert.deepEqual(selection(), [start, end]);
+
+    await press("Escape");
+    assert.equal(await press("Tab"), false);
+    assert.equal(editor.value, "B EGIN\n\tNULL;\n NULL;\nEND;");
+  });
+}
+
+for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]] as const) {
+  test(name + " highlights the parenthesis scope and navigates across CRLF lines", async t => {
+    const host = browser.document.createElement("div");
+    browser.document.body.append(host);
+    const root = createRoot(host as unknown as HTMLElement);
+    t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+    const source = [
+      "BEGIN",
+      "  outer_call(",
+      "    inner_call(q'[it's (data)]', \"quoted)name\"), -- )",
+      "    42",
+      "  );",
+      "  stray);",
+      "END;",
+    ].join("\r\n");
+    const normalized = source.replaceAll("\r\n", "\n");
+    const worksheetSelections: [number, number][] = [];
+    const onSelectionChange = (start: number, end: number) => worksheetSelections.push([start, end]);
+    await act(async () => root.render(<Editor value={source} onChange={() => {}} onSelectionChange={onSelectionChange} />));
+    const editor = host.querySelector("textarea")!;
+    const jump = [...host.querySelectorAll("button")].find(button => button.textContent === "Jump to match")!;
+    const selectInside = [...host.querySelectorAll("button")].find(button => button.textContent === "Select inside")!;
+    const mark = (kind: string) => host.querySelector('[data-sql-parenthesis="' + kind + '"]');
+    const moveCaret = async (offset: number) => act(async () => {
+      editor.focus();
+      editor.setSelectionRange(offset, offset);
+      editor.dispatchEvent(new browser.KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }));
+    });
+    const rawOffset = (kind: string) => Number(mark(kind)?.getAttribute("data-sql-parenthesis-offset"));
+    const inside = () => [...host.querySelectorAll('[data-sql-parenthesis="inside"]')].map(item => item.textContent).join("");
+
+    await moveCaret(normalized.indexOf("data"));
+    assert.equal(rawOffset("open"), source.indexOf("(", source.indexOf("inner_call")));
+    assert.equal(rawOffset("close"), source.indexOf("), --"));
+    assert.equal(inside(), "q'[it's (data)]', \"quoted)name\"");
+    assert.equal(host.querySelector("[data-sql-current-line]")?.textContent, "3");
+
+    await moveCaret(normalized.indexOf("42"));
+    const open = normalized.indexOf("(");
+    const close = normalized.indexOf(");");
+    assert.equal(rawOffset("open"), source.indexOf("("));
+    assert.equal(rawOffset("close"), source.indexOf(");"));
+    assert.equal(inside(), source.slice(rawOffset("open") + 1, rawOffset("close")));
+    assert.ok(host.querySelector('[aria-label="Line 4, column 5"]'));
+
+    await act(async () => jump.click());
+    assert.equal(editor.selectionStart, close);
+    assert.equal(host.querySelector("[data-sql-current-line]")?.textContent, "5");
+    await act(async () => jump.click());
+    assert.equal(editor.selectionStart, open);
+    await act(async () => selectInside.click());
+    assert.deepEqual([editor.selectionStart, editor.selectionEnd], [open + 1, close]);
+    if (name === "Worksheet") assert.deepEqual(worksheetSelections.at(-1), [source.indexOf("(") + 1, source.indexOf(");")]);
+
+    await moveCaret(normalized.indexOf("stray)") + "stray".length);
+    assert.equal(mark("unmatched")?.textContent, ")");
+    assert.equal(mark("inside"), null);
+    assert.equal(jump.disabled, true);
+    assert.equal(selectInside.disabled, true);
+    assert.equal(host.querySelector("pre code")?.textContent, source + "\n");
+  });
+}
+
+test("jumping to a matching parenthesis reveals it beyond the worksheet highlight window", async t => {
+  const host = browser.document.createElement("div");
+  browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+
+  const source = "select (\n" + "  1 + 2 +\n".repeat(750) + "  0\n) from dual;";
+  await act(async () => root.render(<TestEditor value={source} onChange={() => {}} />));
+  const editor = host.querySelector("textarea")!;
+  Object.defineProperty(editor, "clientHeight", { value: 300 });
+  Object.defineProperty(editor, "clientWidth", { value: 700 });
+  await act(async () => {
+    editor.focus();
+    const open = source.indexOf("(");
+    editor.setSelectionRange(open, open);
+    editor.dispatchEvent(new browser.KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }));
+  });
+  const marked = (kind: string) => host.querySelector('[data-sql-parenthesis="' + kind + '"]');
+  assert.ok(marked("open"));
+  assert.equal(marked("close"), null);
+
+  const jump = [...host.querySelectorAll("button")].find(button => button.textContent === "Jump to match")!;
+  await act(async () => jump.click());
+  assert.equal(editor.selectionStart, source.indexOf(")"));
+  assert.ok(editor.scrollTop > 0);
+  assert.ok(marked("close"));
+  assert.equal(marked("open"), null);
+  assert.equal(host.querySelector("pre code")?.textContent, source + "\n");
+});
+
+test("Oracle fold ranges pair nested blocks and subqueries while ignoring quoted and commented keywords", () => {
+  const source = [
+    "BEGIN",
+    "  IF true THEN",
+    "    FOR rec IN (",
+    "      WITH data AS (",
+    "        SELECT q'[foo END IF; BEGIN )]' AS txt FROM dual",
+    "      )",
+    "      SELECT * FROM data -- BEGIN )",
+    "    ) LOOP",
+    "      x := CASE",
+    "        WHEN rec.txt IS NULL THEN 'END LOOP'",
+    "        ELSE rec.txt",
+    "      END;",
+    "    END LOOP;",
+    "  END IF;",
+    "END;",
+    "/",
+    "BEGIN",
+    "  NULL;",
+    "/",
+    "END;",
+  ].join("\n");
+  const ranges = [...sqlFoldRanges(source, true).values()].map(range =>
+    [range.firstLine + 1, range.lastLine + 1, range.label],
+  ).sort((left, right) => Number(left[0]) - Number(right[0]));
+  assert.deepEqual(ranges, [
+    [1, 15, "BEGIN/END block"],
+    [2, 14, "IF block"],
+    [3, 8, "subquery"],
+    [4, 6, "subquery"],
+    [8, 13, "LOOP block"],
+    [9, 12, "CASE block"],
+  ]);
+});
+
+for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]] as const) {
+  test(name + " edits visible folded code, protects hidden text, and preserves undo", async t => {
+    const host = browser.document.createElement("div");
+    browser.document.body.append(host);
+    const root = createRoot(host as unknown as HTMLElement);
+    t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+    const source = [
+      "BEGIN",
+      "\tIF true THEN",
+      "\t\tSELECT * FROM employees WHERE dept IN (",
+      "\t\t\tSELECT dept FROM hidden_table",
+      "\t\t);",
+      "\tEND IF;",
+      "END;",
+    ].join("\r\n");
+    let written = source;
+    let runs = 0;
+    const run = () => { runs++; };
+    const selections: [number, number][] = [];
+    function ControlledEditor() {
+      const [value, setValue] = useState(source);
+      return <Editor value={value} onChange={next => { written = next; setValue(next); }} onRun={run} onCompile={run}
+        onSelectionChange={(start, end) => { selections.push([start, end]); }} />;
+    }
+    await act(async () => root.render(<ControlledEditor />));
+    const editor = host.querySelector("textarea")!;
+    const collapse = host.querySelector('[aria-label="Collapse subquery, lines 3–5"]') as InstanceType<typeof browser.HTMLButtonElement>;
+    await act(async () => collapse.click());
+    const preview = host.querySelector('[aria-label="Folded code"]')!;
+    const view = EditorView.findFromDOM(preview.querySelector(".cm-editor") as unknown as HTMLElement)!;
+    assert.ok(view);
+    assert.equal(view.contentDOM.contentEditable, "true");
+    assert.equal(foldedRanges(view.state).size, 1);
+    assert.match(preview.textContent, /IN \(… 1 line …/);
+    assert.doesNotMatch(preview.textContent, /hidden_table/);
+
+    const insert = (from: number, to: number, text: string) => act(async () => {
+      view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length }, userEvent: "input.type" });
+    });
+    const press = (key: string, options = {}) => act(async () => {
+      view.contentDOM.dispatchEvent(new browser.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }) as unknown as KeyboardEvent);
+    });
+    const waitForSelection = () => act(async () => {
+      await new Promise<void>(resolve => browser.requestAnimationFrame(() => resolve()));
+    });
+
+    const table = view.state.doc.toString().indexOf("employees");
+    await insert(table, table + "employees".length, "staff");
+    const renamed = source.replace("employees", "staff");
+    assert.equal(written, renamed);
+    assert.equal(foldedRanges(view.state).size, 1);
+    if (name === "Worksheet") {
+      const find = host.querySelector('[role="search"] input') as InstanceType<typeof browser.HTMLInputElement>;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, "value")!.set!.call(find, "staff");
+        find.dispatchEvent(new browser.Event("input", { bubbles: true }));
+      });
+      assert.equal(preview.querySelector('[data-worksheet-find="match"]')?.textContent, "staff");
+      await act(async () => {
+        find.dispatchEvent(new browser.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+      assert.equal(preview.querySelector('[data-worksheet-find="active"]')?.textContent, "staff");
+      assert.equal(foldedRanges(view.state).size, 1);
+    }
+    const end = view.state.doc.toString().lastIndexOf("END;");
+    await insert(end, end, "  NULL;\n");
+    const added = renamed.replace(/END;$/, "  NULL;\r\nEND;");
+    assert.equal(written, added);
+    assert.equal(foldedRanges(view.state).size, 1);
+    assert.match(preview.textContent, /NULL;/);
+
+    await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "overwritten" }, userEvent: "input.type" }));
+    assert.equal(written, added);
+    assert.equal(foldedRanges(view.state).size, 1);
+
+    await press("z", { ctrlKey: true });
+    await waitForSelection();
+    assert.equal(written, renamed);
+    assert.equal(foldedRanges(view.state).size, 1);
+    await press("y", { ctrlKey: true });
+    await waitForSelection();
+    assert.equal(written, added);
+    assert.equal(foldedRanges(view.state).size, 1);
+
+    if (name === "Worksheet") {
+      const offset = view.state.doc.toString().indexOf("NULL;");
+      await act(async () => view.dispatch({ selection: { anchor: offset, head: offset + 5 } }));
+      assert.deepEqual(selections.at(-1), [added.indexOf("NULL;"), added.indexOf("NULL;") + 5]);
+    }
+    await press("Enter", { ctrlKey: true });
+    assert.equal(runs, 1);
+    assert.equal(written, added);
+
+    const first = view.state.doc.line(1);
+    const outer = foldable(view.state, first.from, first.to)!;
+    assert.ok(outer);
+    await act(async () => view.dispatch({ effects: foldEffect.of(outer) }));
+    assert.equal(foldedRanges(view.state).size, 2);
+    await act(async () => view.dispatch({ effects: unfoldEffect.of(outer) }));
+    assert.equal(foldedRanges(view.state).size, 1);
+
+    const expand = [...host.querySelectorAll("button")].find(item => item.textContent === "Expand all")!;
+    await act(async () => expand.click());
+    assert.equal(host.querySelector('[aria-label="Folded code"]'), null);
+    assert.equal(editor.value, added);
+    assert.equal(browser.document.activeElement, editor);
+  });
+}
+
+test("consecutive CTEs remain foldable when their closing and opening share a line", () => {
+  const source = "WITH a AS (\n  SELECT 1 FROM dual\n), b AS (\n  SELECT 2 FROM dual\n) SELECT * FROM a;";
+  const ranges = [...sqlFoldRanges(source, true).values()].map(range => [range.firstLine, range.lastLine]);
+  assert.deepEqual(ranges, [[0, 2], [2, 4]]);
+});
+
+for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]] as const) {
+  test(name + " restores separate nested folds after switching tabs and remounting", async t => {
+    const host = browser.document.createElement("div");
+    browser.document.body.append(host);
+    const root = createRoot(host as unknown as HTMLElement);
+    t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+    const source = "BEGIN\n  SELECT * FROM (\n    SELECT 1 FROM dual\n  );\nEND;";
+    const first = name + "-first";
+    const second = name + "-second";
+    const render = (key: string, value = source) => act(async () => {
+      root.render(<Editor value={value} historyKey={key} onChange={() => {}} />);
+    });
+    const view = () => {
+      const element = host.querySelector(".cm-editor");
+      return element ? EditorView.findFromDOM(element as unknown as HTMLElement) : undefined;
+    };
+    const collapse = async (label: string) => {
+      const button = host.querySelector('[aria-label="' + label + '"]') as InstanceType<typeof browser.HTMLButtonElement>;
+      assert.ok(button);
+      await act(async () => button.click());
+    };
+    const ranges = () => {
+      const folded = view();
+      assert.ok(folded);
+      const spans: [number, number][] = [];
+      foldedRanges(folded.state).between(0, folded.state.doc.length, (from, to) => { spans.push([from, to]); });
+      return spans;
+    };
+
+    await render(first);
+    await collapse("Collapse subquery, lines 2–4");
+    const nested = ranges();
+    const activeView = view()!;
+    const outer = foldable(activeView.state, 0, activeView.state.doc.line(1).to)!;
+    await act(async () => activeView.dispatch({ effects: foldEffect.of(outer) }));
+    const both = ranges();
+    assert.equal(both.length, 2);
+
+    await render(second);
+    assert.equal(view(), undefined);
+    await collapse("Collapse BEGIN/END block, lines 1–5");
+    const outerOnly = ranges();
+    assert.equal(outerOnly.length, 1);
+    await render(first);
+    assert.deepEqual(ranges(), both);
+    await render(second);
+    assert.deepEqual(ranges(), outerOnly);
+
+    await act(async () => root.render(null));
+    await render(first, "");
+    assert.equal(view(), undefined);
+    await render(first, source.replaceAll("\n", "\r\n"));
+    assert.deepEqual(ranges(), both);
+    await act(async () => view()!.dispatch({ effects: unfoldEffect.of(outer) }));
+    assert.deepEqual(ranges(), nested);
+
+    const expand = [...host.querySelectorAll("button")].find(item => item.textContent === "Expand all")!;
+    await act(async () => expand.click());
+    assert.equal(view(), undefined);
+    await act(async () => root.render(null));
+    await render(first);
+    assert.equal(view(), undefined);
+    await render(second);
+    assert.deepEqual(ranges(), outerOnly);
+  });
+}
+
+test("reopening a SQL file restores its folds even when the tab ID changes", async t => {
+  const host = browser.document.createElement("div");
+  browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  const source = "BEGIN\n  NULL;\nEND;";
+  const render = (key: string, value: string) => act(async () =>
+    root.render(<TestEditor value={value} historyKey={key} fileName="reopen.sql" onChange={() => {}} />),
+  );
+  const view = () => {
+    const element = host.querySelector(".cm-editor");
+    return element ? EditorView.findFromDOM(element as unknown as HTMLElement) : undefined;
+  };
+  await render("file-first", source);
+  const collapse = host.querySelector('[aria-label="Collapse BEGIN/END block, lines 1–3"]') as InstanceType<typeof browser.HTMLButtonElement>;
+  await act(async () => collapse.click());
+  assert.equal(foldedRanges(view()!.state).size, 1);
+
+  const edited = source.replace("NULL", "NULL /* saved */");
+  const folded = view()!;
+  const end = folded.state.doc.line(3).to;
+  // Reopen the original from disk independently of the existing editor.
+  await act(async () => root.render(null));
+  await render("file-other", edited);
+  assert.equal(view(), undefined);
+  await render("file-reopened", source);
+  assert.equal(foldedRanges(view()!.state).size, 1);
+  assert.equal(view()!.state.doc.length, end);
 });

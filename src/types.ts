@@ -118,6 +118,7 @@ export interface Tab {
   title: string;
   payload?: string; // e.g. table name for data/object tabs
   connectionId?: string; // Selected connection for a worksheet.
+  worksheetFileName?: string; // File name used when a SQL worksheet was opened from disk.
   dirty?: boolean;
 }
 

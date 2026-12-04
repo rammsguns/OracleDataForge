@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type RefObject } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { editorDiagnostics } from '../utils/editorDiagnostics';
 
 const KEY = 'dataforge.editor.appearance.v1';
@@ -16,7 +16,7 @@ function readSettings() {
   } catch { return defaults; }
 }
 
-export function useEditorTools(value: string, ref: RefObject<HTMLTextAreaElement | null>, errorLine?: number | null) {
+export function useEditorTools(value: string, ref: RefObject<HTMLTextAreaElement | null>, errorLine?: number | null, navigateFolded?: (offset: number) => boolean) {
   const [settings, setSettings] = useState(readSettings);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
@@ -33,6 +33,7 @@ export function useEditorTools(value: string, ref: RefObject<HTMLTextAreaElement
   const warnings = diagnostics.length - errors;
   const lineHeight = Math.ceil(settings.fontSize * 1.55);
   const jump = (offset: number, line: number) => {
+    if (navigateFolded?.(offset)) return;
     const ta = ref.current; if (!ta) return;
     ta.focus(); ta.setSelectionRange(offset, offset);
     ta.scrollTop = Math.max(0, (line - 1) * lineHeight - ta.clientHeight / 2);
@@ -41,7 +42,7 @@ export function useEditorTools(value: string, ref: RefObject<HTMLTextAreaElement
   const lineIssues = new Map<number, string>();
   for (const d of diagnostics) if (d.severity === 'error' || !lineIssues.has(d.line)) lineIssues.set(d.line, d.severity);
   const gutterClass = (line: number) => errorLine === line || lineIssues.get(line) === 'error' ? 'text-err font-bold' : lineIssues.has(line) ? 'text-warn font-bold' : 'text-mute';
-  const toolbar = <div className="shrink-0 flex flex-wrap items-center gap-3 border-b border-bdrsoft bg-panel px-3 py-1 text-[12px] font-sans text-ink">
+  const toolbar = (readingControls: ReactNode) => <div className="shrink-0 flex flex-wrap items-center gap-3 border-b border-bdrsoft bg-panel px-3 py-1 text-[12px] font-sans text-ink">
     <label className="flex items-center gap-1">Font size <select aria-label="Editor font size" className="bg-panel2 border border-bdr rounded px-1" value={settings.fontSize} onChange={e => update({ ...settings, fontSize: Number(e.target.value) })}>
       {Array.from({ length: 15 }, (_, i) => i + 10).map(n => <option key={n} value={n}>{n}px</option>)}
     </select></label>
@@ -50,6 +51,7 @@ export function useEditorTools(value: string, ref: RefObject<HTMLTextAreaElement
     </select></label>
     <label className="flex items-center gap-1"><input type="checkbox" checked={settings.diagnostics} onChange={e => update({ ...settings, diagnostics: e.target.checked })} />Live checks</label>
     <button type="button" className="hover:underline" onClick={() => update(defaults)}>Reset</button>
+    {readingControls}
   </div>;
   const problems = <div className="shrink-0 border-t border-bdrsoft bg-panel text-[12px] font-sans text-ink">
     <button type="button" aria-expanded={expanded} className="w-full text-left px-3 py-1 hover:bg-panel3" onClick={() => setExpanded(!expanded)}>

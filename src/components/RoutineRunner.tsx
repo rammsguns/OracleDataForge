@@ -508,7 +508,8 @@ function LiveRoutineRunner({ connId, routine }: { connId: string; routine: strin
               />
             </header>
             <div className="h-80 border-b border-bdrsoft">
-              <CodeEditor value={block} onChange={(v) => setBlock(v)} onCompile={() => void runBlock()} ariaLabel="PL/SQL block to run" />
+              <CodeEditor value={block} onChange={(v) => setBlock(v)} onCompile={() => void runBlock()} ariaLabel="PL/SQL block to run"
+                foldKey={JSON.stringify(["routine-block", memKey, mKey])} />
             </div>
             <p className="px-3 py-2 text-[11.5px] text-mute">
               Runs verbatim on <span className="text-soft">{conn?.name}</span> — Ctrl+Enter runs it, Ctrl+F searches. Every{" "}

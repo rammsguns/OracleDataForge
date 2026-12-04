@@ -187,6 +187,8 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.21 — 2026-12-03</div>
+              <p className="mt-1 mb-2">Indent SQL and PL/SQL with Tab, follow matching parentheses and indentation guides, and edit visible code while blocks and nested queries stay folded. Worksheets and PL/SQL editors remember their folds when reopened.</p>
               <div className="font-mono text-accenthi">1.4.20 — 2026-12-03</div>
               <p className="mt-1 mb-2">Find text in worksheets, mark search matches in a chosen color, and double-click a word to mark words that contain it.</p>
               <div className="font-mono text-accenthi">1.4.19 — 2026-12-03</div>

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useStudio } from "../state/store";
 import { api } from "../utils/api";
 import { Btn, Field, Modal, inputCls } from "./ui";
+import { CODE_INDENT_HINT, CODE_INDENT_WIDTH, useEditorIndentation } from "./useEditorIndentation";
 
 const literal = (value: string) => `'${value.replace(/'/g, "''")}'`;
 
@@ -17,6 +18,7 @@ export default function CreateJobDialog({ connId, sourceJob, onClose, onCreated 
   const [namedSchedule, setNamedSchedule] = useState(false);
   const [type, setType] = useState("PLSQL_BLOCK");
   const [action, setAction] = useState("");
+  const indentation = useEditorIndentation(action, setAction);
   const [start, setStart] = useState("");
   const [frequency, setFrequency] = useState("once");
   const [interval, setInterval] = useState("1");
@@ -116,7 +118,18 @@ export default function CreateJobDialog({ connId, sourceJob, onClose, onCreated 
           <option value="PLSQL_BLOCK">PL/SQL block</option><option value="STORED_PROCEDURE">Stored procedure (no arguments)</option>
         </select></Field>
         <Field label={type === "PLSQL_BLOCK" ? "PL/SQL block" : "Procedure name"}>
-          <textarea disabled={namedProgram} className={`${inputCls.replace("h-8", "")} font-mono py-2 resize-y`} style={{ minHeight: type === "PLSQL_BLOCK" ? 240 : 80 }} rows={type === "PLSQL_BLOCK" ? 12 : 4} value={action} onChange={(e) => setAction(e.target.value)} placeholder={type === "PLSQL_BLOCK" ? "BEGIN\n  MY_PACKAGE.MY_PROCEDURE;\nEND;" : "MY_PACKAGE.MY_PROCEDURE"} />
+          <textarea
+            disabled={namedProgram}
+            className={`${inputCls.replace("h-8", "")} font-mono py-2 resize-y`}
+            style={{ minHeight: type === "PLSQL_BLOCK" ? 240 : 80, tabSize: CODE_INDENT_WIDTH }}
+            rows={type === "PLSQL_BLOCK" ? 12 : 4}
+            value={action}
+            onChange={(e) => setAction(e.target.value)}
+            onKeyDown={type === "PLSQL_BLOCK" ? indentation.onKeyDown : undefined}
+            onBlur={indentation.onBlur}
+            title={type === "PLSQL_BLOCK" ? CODE_INDENT_HINT : undefined}
+            placeholder={type === "PLSQL_BLOCK" ? "BEGIN\n  MY_PACKAGE.MY_PROCEDURE;\nEND;" : "MY_PACKAGE.MY_PROCEDURE"}
+          />
         </Field>
         <Field label="Start date (your local timezone; blank = when enabled)"><input disabled={namedSchedule} step="0.001" type="datetime-local" className={inputCls} value={start} onChange={(e) => setStart(e.target.value)} /></Field>
         <Field label="Repeat"><select disabled={namedSchedule} className={inputCls} value={frequency} onChange={(e) => setFrequency(e.target.value)}>

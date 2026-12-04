@@ -154,7 +154,7 @@ export default function DesktopMenu({ onAbout, onShortcuts, onAccount }: Props) 
       const file = event.target.files?.[0];
       event.target.value = "";
       if (!file) return;
-      try { s.openSqlWorksheet(await file.text(), file.name); }
+      try { s.openSqlWorksheet(await file.text(), file.name, undefined, file.name); }
       catch { s.toast("error", "Could not open the SQL file"); }
     }} />
     <input ref={textFileInput} type="file" hidden onChange={async event => {
