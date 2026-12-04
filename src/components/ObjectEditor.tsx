@@ -98,7 +98,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType, routineSou
   const conn = s.connections.find((c) => c.id === connId);
   const [src, setSrc] = useState<ObjectSource | null>(null);
   const { toast } = s;
-  const openObjectDdl = useOpenObjectDdl(s.activeTabId === tabId ? connId : undefined, owner, undefined, src?.type === "PACKAGE" ? {
+  const openObjectDdl = useOpenObjectDdl(s.activeTabId === tabId ? connId : undefined, owner ?? src?.owner, undefined, src?.type === "PACKAGE" ? {
     name: src.name, owner: owner ?? src.owner ?? conn?.user?.toUpperCase(), payload: s.tabs?.find(tab => tab.id === tabId)?.payload,
   } : undefined);
   const [fetchErr, setFetchErr] = useState<string | null>(null);
@@ -805,12 +805,12 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType, routineSou
 
 /** Every connection is live, so the source always comes from the data dictionary.
  *  The old mock branch (sample tables + canned DDL) was unreachable and is gone. */
-export default function ObjectEditor({ object, tabId, routineSource }: { object: string; tabId: string; routineSource?: Tab["routineSource"] }) {
+export default function ObjectEditor({ object, tabId, objectType, routineSource }: { object: string; tabId: string; objectType?: string; routineSource?: Tab["routineSource"] }) {
   const s = useStudio();
   const owned = parseOwnedObject(object);
   const conn = s.connections.find((c) => c.id === (owned?.connId ?? s.activeConnId));
   if (conn?.live && owned) return <LiveObjectEditor key={object} connId={conn.id} object={owned.name} owner={owned.owner} objectType={owned.type} tabId={tabId} routineSource={routineSource} />;
-  if (conn?.live) return <LiveObjectEditor key={`${conn.id}.${object}`} connId={conn.id} object={object} tabId={tabId} routineSource={routineSource} />;
+  if (conn?.live) return <LiveObjectEditor key={`${conn.id}.${object}`} connId={conn.id} object={object} objectType={objectType} tabId={tabId} routineSource={routineSource} />;
   return (
     <div className="h-full grid place-items-center p-6 text-center text-[12.5px] text-mute">
       <p>

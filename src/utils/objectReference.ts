@@ -158,7 +158,7 @@ function scanPlsql(code: string, stop = code.length) {
   const header = sourceHeader.exec(code);
   const standaloneOffset = header && /^(?:FUNCTION|PROCEDURE)$/i.test(header[1]) ? header[0].length - header[2].length : -1;
   let parens = 0;
-  let cases = 0;
+  const cases: PlsqlScope[] = [];
   let skipTo = 0;
   let previous = '';
   const push = (start: number, started: boolean, standalone = false) => {
@@ -173,7 +173,7 @@ function scanPlsql(code: string, stop = code.length) {
     const after = start + match[0].length;
     if (token === '(') parens++;
     else if (token === ')') parens = Math.max(0, parens - 1);
-    else if (token === 'CASE' && previous !== 'END') cases++;
+    else if (token === 'CASE' && previous !== 'END') cases.push(current);
     else if (!parens && !current.started && /^(?:PROCEDURE|FUNCTION)$/.test(token)) {
       const name = declarationName.exec(code.slice(after));
       if (name) {
@@ -206,7 +206,7 @@ function scanPlsql(code: string, stop = code.length) {
       if (current.started) push(start, true);
       else current.started = true;
     } else if (token === 'END') {
-      if (cases) cases--;
+      if (cases.at(-1) === current) cases.pop();
       else if (!parens) {
         const closing = closingNamePattern.exec(code.slice(after));
         const end = closing && after + closing[0].length;

@@ -489,7 +489,8 @@ export default function Sidebar() {
 
   // Object Editor tab — reused by kind+payload, so re-opening focuses the existing tab
   const openObjectEditor = (name: string, kind: string) =>
-    s.openTab("object", kind === "table" || kind === "view" ? name : `${name} (${kindLabel(kind)})`, name);
+    s.openTab("object", kind === "table" || kind === "view" ? name : `${name} (${kindLabel(kind)})`, name, undefined,
+      kind === "table" || kind === "view" ? kind.toUpperCase() : undefined);
 
   // Live Table Designer (Oracle only) — visual column editor + DDL diff + apply
   const canDesignTable = !!activeConn?.live;

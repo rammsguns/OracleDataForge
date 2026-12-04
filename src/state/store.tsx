@@ -79,7 +79,7 @@ interface Store {
   worksheetSaveError: boolean;
   tabs: Tab[];
   activeTabId: string;
-  openTab: (kind: TabKind, title: string, payload?: string, routineSource?: Tab["routineSource"]) => void;
+  openTab: (kind: TabKind, title: string, payload?: string, routineSource?: Tab["routineSource"], objectType?: string) => void;
   closeTab: (id: string) => void;
   setActiveTabId: (id: string) => void;
   /** mark a tab as having unsaved changes (shows a dot; closing asks for confirmation) */
@@ -538,7 +538,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setToasts((t) => t.filter((x) => x.id !== id));
   }, []);
 
-  const openTab = useCallback((kind: TabKind, title: string, payload?: string, routineSource?: Tab["routineSource"]) => {
+  const openTab = useCallback((kind: TabKind, title: string, payload?: string, routineSource?: Tab["routineSource"], objectType?: string) => {
     const fullAccess = accessRole === "Administrator" || accessRole === "Developer";
     const viewerTabs: TabKind[] = ["worksheet", "data", "object", "history", "deps", "versions"];
     const allowed = kind === "ai" || kind === "text" || kind === "text-compare" || fullAccess || (accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
@@ -553,7 +553,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       return;
     }
     const id = `t${tabSeq++}`;
-    setTabs((prev) => [...prev, { id, kind, title, payload, ...(routineSource && { routineSource }), ...(kind === "worksheet" ? { connectionId: connectionSelection.current.connectionId } : {}) }]);
+    setTabs((prev) => [...prev, { id, kind, title, payload, ...(routineSource && { routineSource }), ...(objectType && { objectType }), ...(kind === "worksheet" ? { connectionId: connectionSelection.current.connectionId } : {}) }]);
     setActiveTabId(id);
   }, [accessRole, toast]);
 

@@ -18,6 +18,27 @@ test("object resolution binds the requested type and retains exact owner qualifi
     { owner: "APP", name: "ORDER_LOG", type: "INDEX" });
 });
 
+test("an unqualified SQL reference filters other namespaces before preferring the local owner", async () => {
+  const conn = {
+    async execute(sql: string, binds: Record<string, string>) {
+      if (sql.includes("FROM all_synonyms")) {
+        assert.deepEqual(binds, { owner: "PUBLIC", name: "ORDERS" });
+        return { rows: [{ TABLE_OWNER: "SHOP", TABLE_NAME: "CUSTOMER_ORDERS" }] };
+      }
+      const allowedTypes = sql.match(/:object_type IS NOT NULL OR object_type IN\s*\(([^)]+)\)/)?.[1];
+      assert.ok(allowedTypes);
+      assert.ok(allowedTypes.includes("'SYNONYM'"));
+      assert.ok(!allowedTypes.includes("'INDEX'"));
+      assert.equal(binds.object_type, "");
+      return { rows: binds.explicit_owner === "SHOP"
+        ? [{ OWNER: "SHOP", OBJECT_NAME: "CUSTOMER_ORDERS", OBJECT_TYPE: "TABLE" }]
+        : [{ OWNER: "PUBLIC", OBJECT_NAME: "ORDERS", OBJECT_TYPE: "SYNONYM" }] };
+    },
+  } as unknown as oracledb.Connection;
+  assert.deepEqual(await resolveObjectReference(conn, ["ORDERS"], "APP"),
+    { owner: "SHOP", name: "CUSTOMER_ORDERS", type: "TABLE" });
+});
+
 test("routine lookup verifies cross-schema package members and keeps standalone routines distinct", async () => {
   const objects = [
     { OWNER: "APP", OBJECT_NAME: "REPORTS", OBJECT_TYPE: "PACKAGE" },

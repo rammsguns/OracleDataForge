@@ -15,6 +15,8 @@ async function findReferenceObject(conn: oracledb.Connection, explicitOwner: str
       WHERE subobject_name IS NULL
         AND object_type NOT IN ('PACKAGE BODY', 'TYPE BODY')
         AND (:object_type IS NULL OR object_type = :object_type)
+        AND (:object_type IS NOT NULL OR object_type IN
+          ('TABLE', 'VIEW', 'MATERIALIZED VIEW', 'SEQUENCE', 'SYNONYM', 'PROCEDURE', 'FUNCTION', 'PACKAGE', 'TYPE'))
         AND (:callable IS NULL OR object_type = 'SYNONYM'
           OR (:callable = 'routine' AND object_type IN ('FUNCTION', 'PROCEDURE'))
           OR (:callable = 'package' AND object_type = 'PACKAGE'))

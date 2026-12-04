@@ -135,7 +135,7 @@ test('routine navigation respects nested declarations and remains active in late
     'PROCEDURE wrapper IS',
     '  PROCEDURE run_job IS BEGIN NULL; END run_job;',
     '  PROCEDURE private_helper IS BEGIN NULL; END;',
-    '  BEGIN run_job(); END wrapper;',
+    '  BEGIN CASE flag WHEN 1 THEN BEGIN run_job(); END; END CASE; END wrapper;',
     'PROCEDURE run_job IS BEGIN NULL; END;',
     'PROCEDURE notify IS BEGIN jobs.run_job(); private_helper(); app.send_notice(); END;',
     'END jobs;', 'app.outside_body();',

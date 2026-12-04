@@ -1,20 +1,20 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { useStudio } from "../state/store";
+import { schemaOf, useStudio } from "../state/store";
 import { useTabActive } from "../state/tabActivity";
 import { api } from "../utils/api";
 import { localRoutineOffset, objectReferenceAt, type ObjectReference } from "../utils/objectReference";
-import { ownedObjectPayload } from "../utils/ownedObject";
+import { ownedObjectPayload, parseOwnedObject } from "../utils/ownedObject";
 import { ContextMenu } from "./ui";
 
 export type OpenObjectDdl = (reference: ObjectReference, action?: "ddl" | "routine" | "prefer-routine") => void;
 export const objectDdlHint = "Ctrl-click (⌘-click on Mac) or right-click an object or routine name to open its source.";
 
 export function useOpenObjectDdl(connectionId?: string, scopeOwner?: string, transactionId?: string, sourcePackage?: { name: string; owner?: string; payload?: string }): OpenObjectDdl | undefined {
-  const { accessRole, openTab, toast } = useStudio();
+  const { accessRole, activeConnId, connections, openTab, tabs, toast } = useStudio();
   const active = useTabActive();
   const lookup = useRef(0);
-  useLayoutEffect(() => () => { lookup.current++; }, [connectionId, scopeOwner, transactionId, active, accessRole]);
+  useLayoutEffect(() => () => { lookup.current++; }, [connectionId, scopeOwner, transactionId, active, accessRole, activeConnId]);
   if (!active || !connectionId || accessRole === "Analyst") return;
 
   return async ({ parts, text, objectType }, action = "ddl") => {
@@ -31,8 +31,22 @@ export function useOpenObjectDdl(connectionId?: string, scopeOwner?: string, tra
       }
       const { owner, name, type, member } = object;
       const samePackage = member && sourcePackage?.name === name && sourcePackage.owner === owner;
-      const payload = samePackage && sourcePackage?.payload ? sourcePackage.payload : ownedObjectPayload({ connId: connectionId, owner, name, type });
-      openTab("object", `${owner}.${name} (${type})`, payload, member ? { member } : undefined);
+      const conn = connections.find(item => item.id === connectionId);
+      const locallyOwned = activeConnId === connectionId && !!conn?.user && schemaOf(conn) === owner;
+      const bareTab = locallyOwned ? tabs?.find(tab => tab.kind === "object" && tab.payload === name) : undefined;
+      const bareType = bareTab?.objectType ?? bareTab?.title.slice(name.length).match(/^ \((.+)\)$/)?.[1].toUpperCase();
+      const matchingBareTab = bareType === type ? bareTab : undefined;
+      const matchingOwnedTab = tabs?.find(tab => {
+        if (tab.kind !== "object" || !tab.payload) return false;
+        const target = parseOwnedObject(tab.payload);
+        return target?.connId === connectionId && target.owner === owner && target.name === name && target.type === type;
+      });
+      const reveal = member ? { member } : undefined;
+      const existing = (samePackage && sourcePackage?.payload) || matchingBareTab?.payload || matchingOwnedTab?.payload;
+      const title = `${owner}.${name} (${type})`;
+      if (existing) openTab("object", title, existing, reveal);
+      else if (locallyOwned && !bareTab) openTab("object", `${name} (${type})`, name, reveal, type);
+      else openTab("object", title, ownedObjectPayload({ connId: connectionId, owner, name, type }), reveal);
     } catch (error) {
       if (current()) toast("error", (error as Error).message);
     }

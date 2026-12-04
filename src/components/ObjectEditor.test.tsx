@@ -145,6 +145,35 @@ test('a pending DDL lookup cannot open a tab after the object editor loses focus
   assert.deepEqual(opened, []);
 });
 
+test('routine navigation reuses an editable local package tab and preserves exact type for a new one', async t => {
+  const source = 'CREATE PROCEDURE report_data IS BEGIN jobs.run_job(); END;';
+  t.mock.method(api, 'source', async () => ({ name: 'REPORT_DATA', type: 'PROCEDURE', source }));
+  t.mock.method(api, 'resolveObject', async () => ({ owner: 'APP', name: 'JOBS', type: 'PACKAGE', member: 'RUN_JOB' }));
+  const opened: unknown[][] = [];
+  const studio = {
+    activeConnId: 'nav', activeTabId: 'source', accessRole: 'Developer', connections: [{ id: 'nav', live: true, user: 'APP' }],
+    setTabDirty: () => {}, toast: () => {}, openTab: (...args: unknown[]) => { opened.push(args); },
+    tabs: [{ id: 'jobs', kind: 'object', payload: 'JOBS', title: 'JOBS (Package)', dirty: true }],
+  } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div');
+  browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  const navigate = async (tabs: typeof studio.tabs) => {
+    await act(async () => root.render(
+      <StudioSnapshot value={{ ...studio, tabs }}><ObjectEditor object="REPORT_DATA" tabId="source" /></StudioSnapshot>
+    ));
+    const editor = host.querySelector('textarea')!;
+    const offset = source.indexOf('run_job') + 1;
+    editor.setSelectionRange(offset, offset);
+    await act(async () => editor.dispatchEvent(new browser.MouseEvent('click', { bubbles: true, ctrlKey: true })));
+  };
+  await navigate(studio.tabs);
+  assert.deepEqual(opened[0], ['object', 'APP.JOBS (PACKAGE)', 'JOBS', { member: 'RUN_JOB' }]);
+  await navigate([]);
+  assert.deepEqual(opened[1], ['object', 'JOBS (PACKAGE)', 'JOBS', { member: 'RUN_JOB' }, 'PACKAGE']);
+});
+
 test('materialized view details show the last refresh separately from the last DDL change', async t => {
   const object = 'SALES_SUMMARY';
   let lastRefreshDate: string | null = null;
@@ -229,14 +258,21 @@ test('the package compare icon opens saved versions for the current component an
 });
 
 test('legacy foreign-source tabs remain read-only and refresh using the resolved owner', async t => {
-  const source = t.mock.method(api, 'source', async () => ({ owner: 'CAPP', name: 'ADT_PKB_ACTIVO_FIJO', type: 'PACKAGE', source: 'CREATE OR REPLACE PACKAGE ADT_PKB_ACTIVO_FIJO AS END;' }));
+  const code = 'CREATE OR REPLACE PACKAGE ADT_PKB_ACTIVO_FIJO AS row_data orders%ROWTYPE; END;';
+  const source = t.mock.method(api, 'source', async () => ({ owner: 'CAPP', name: 'ADT_PKB_ACTIVO_FIJO', type: 'PACKAGE', source: code }));
+  const lookup = t.mock.method(api, 'resolveObject', async () => null);
   const presence = t.mock.method(api, 'packagePresence', async () => ({ peers: [] }));
-  const studio = { activeConnId: 'reader', accessRole: 'Developer', connections: [{ id: 'reader', live: true, user: 'CAPP_READ_ONLY' }], setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
+  const studio = { activeConnId: 'reader', activeTabId: 'legacy-owned', accessRole: 'Developer', connections: [{ id: 'reader', live: true, user: 'CAPP_READ_ONLY' }], setTabDirty: () => {}, toast: () => {} } as unknown as ReturnType<typeof useStudio>;
   const host = browser.document.createElement('div'); browser.document.body.append(host);
   const root = createRoot(host as unknown as HTMLElement);
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
   await act(async () => root.render(<StudioSnapshot value={studio}><ObjectEditor object="ADT_PKB_ACTIVO_FIJO" tabId="legacy-owned" /></StudioSnapshot>));
-  assert.equal(host.querySelector('textarea')!.readOnly, true);
+  const editor = host.querySelector('textarea')!;
+  assert.equal(editor.readOnly, true);
+  const offset = code.indexOf('orders') + 1;
+  editor.setSelectionRange(offset, offset);
+  await act(async () => editor.dispatchEvent(new browser.MouseEvent('click', { bubbles: true, ctrlKey: true })));
+  assert.deepEqual(lookup.mock.calls[0].arguments.slice(0, 3), ['reader', ['ORDERS'], 'CAPP']);
   assert.equal(host.querySelector('button[title^="Save & compile"]'), null);
   assert.equal(presence.mock.callCount(), 0);
   assert.match(host.textContent!, /Source from CAPP shown read-only/);

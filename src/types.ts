@@ -117,6 +117,7 @@ export interface Tab {
   kind: TabKind;
   title: string;
   payload?: string; // e.g. table name for data/object tabs
+  objectType?: string; // Dictionary type for an unqualified Object Editor payload.
   routineSource?: { member: string }; // One request to reveal a member in the object editor.
   connectionId?: string; // Selected connection for a worksheet.
   worksheetFileName?: string; // File name used when a SQL worksheet was opened from disk.
