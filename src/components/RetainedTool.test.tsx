@@ -28,8 +28,8 @@ function setup(t: TestContext) {
   browser.document.body.append(host);
   const root = createRoot(host as unknown as HTMLElement);
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
-  const render = (active: boolean, value: ReturnType<typeof useStudio>, children: ReactNode, connectionScoped = true) => act(async () => {
-    root.render(<StudioSnapshot value={value}><RetainedTool active={active} connectionScoped={connectionScoped}>{children}</RetainedTool></StudioSnapshot>);
+  const render = (active: boolean, value: ReturnType<typeof useStudio>, children: ReactNode, connectionScoped = true, connectionId?: string) => act(async () => {
+    root.render(<StudioSnapshot value={value}><RetainedTool active={active} connectionScoped={connectionScoped} connectionId={connectionId}>{children}</RetainedTool></StudioSnapshot>);
   });
   const click = async (label: string) => {
     const button = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
@@ -88,6 +88,24 @@ test("unvisited tools stay unloaded and hidden tools do not follow connection ch
   await render(true, studio("b"), <Probe />);
   assert.deepEqual(loaded, ["a", "b"]);
   assert.equal(host.textContent, "b:");
+});
+
+test("a pinned tool keeps its effective connection and state when the selection changes", async t => {
+  const { host, render, click } = setup(t);
+  const mounted: string[] = [];
+  function Probe() {
+    const { activeConnId } = useStudio();
+    const [label, setLabel] = useState("Initial");
+    useEffect(() => { mounted.push(activeConnId); }, [activeConnId]);
+    return <button onClick={() => setLabel("Draft")}>{label}</button>;
+  }
+  const first = studio("a");
+  const second = { ...studio("b"), connections: [...first.connections, ...studio("b").connections] };
+  await render(true, first, <Probe />, true, "a");
+  await click("Initial");
+  await render(true, second, <Probe />, true, "a");
+  assert.deepEqual(mounted, ["a"]);
+  assert.equal(host.textContent, "Draft");
 });
 
 function timers(t: TestContext) {

@@ -203,9 +203,9 @@ export default function Workspace() {
         {s.tabs.filter(tab => TOOL_KINDS.has(tab.kind) && canView(tab.kind)).map(tab => {
           const content = !DOCUMENT_VIEWS.has(tab.kind) || tab.id === active.id ? <ToolContent tab={tab} /> : null;
           return (
-          <RetainedTool key={`${JSON.stringify(s.session)}:${s.accessRole}:${tab.id}`} active={tab.id === active.id} connectionScoped={!["compare", "migration", "dbamanager", "history", "admin", "repository"].includes(tab.kind)}>
+          <RetainedTool key={`${JSON.stringify(s.session)}:${s.accessRole}:${tab.id}`} active={tab.id === active.id} connectionId={tab.connectionId} connectionScoped={!["compare", "migration", "dbamanager", "history", "admin", "repository"].includes(tab.kind)}>
             {tab.kind === "ai" ? <ToolContent tab={tab} /> : <AiToolPanel tab={tab}>{CONNECTION_TOOLS.has(tab.kind)
-              ? <ToolConnectionGate title={tab.title}>{content}</ToolConnectionGate>
+              ? <ToolConnectionGate title={tab.title} connectionId={tab.connectionId}>{content}</ToolConnectionGate>
               : content}</AiToolPanel>}
           </RetainedTool>
         ); })}

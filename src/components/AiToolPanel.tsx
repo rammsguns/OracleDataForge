@@ -51,7 +51,7 @@ export default function AiToolPanel({ tab, children }: { tab: Tab; children: Rea
   const ownedConnection = tab.kind === 'object' && tab.payload ? parseOwnedObject(tab.payload)?.connId : undefined;
   const target = s.connections.find(c => c.id === (capture?.connectionId || ownedConnection || tab.connectionId || s.activeConnId));
   // Do not retain another identity's/connection's discussion when a tool follows global selection.
-  const identity = JSON.stringify([s.session, s.accessRole, s.activeConnId, target?.id, target?.host, target?.port, target?.user, target?.database, target?.authMode, target?.walletId, target?.role, target?.readOnly]);
+  const identity = JSON.stringify([s.session, s.accessRole, ownedConnection || tab.connectionId || s.activeConnId, target?.id, target?.host, target?.port, target?.user, target?.database, target?.authMode, target?.walletId, target?.role, target?.readOnly]);
   const capturedIdentity = useRef(identity);
   const current = capturedIdentity.current === identity;
   if (!current) { capturedIdentity.current = identity; if (capture) setCapture(null); if (open) setOpen(false); }
