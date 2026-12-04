@@ -74,7 +74,11 @@ export default function ConnectionPicker({ connections, value, onChange, label, 
           <SearchInput historyKey="connection-picker" ref={searchInput} aria-label={`Search ${label} connections`} value={search} placeholder="Search name, schema, host or service…"
             className={`${inputCls} w-full pl-7 pr-7`} onChange={e => setSearch(e.target.value)} onKeyDown={e => {
               if (e.key === "Enter" && filtered.length) { e.preventDefault(); choose(filtered[0].id); }
-              if (e.key === "ArrowDown") { e.preventDefault(); root.current?.querySelector<HTMLButtonElement>("[data-connection-option]")?.focus(); }
+              // Leave ArrowDown available for native recent-search suggestions in an empty field.
+              if (e.key === "ArrowDown" && !e.altKey && (search.trim() || !e.currentTarget.list?.options.length)) {
+                e.preventDefault();
+                root.current?.querySelector<HTMLButtonElement>("[data-connection-option]")?.focus();
+              }
             }} />
           {search && <button type="button" aria-label={`Clear ${label} connection search`} className="absolute right-2 text-mute hover:text-ink" onClick={() => { setSearch(""); searchInput.current?.focus(); }}><X size={13} /></button>}
         </div>

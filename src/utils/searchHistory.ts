@@ -40,6 +40,7 @@ export function attachSearchHistory(input: HTMLInputElement, key: string) {
 
   function onKeyDown(event: KeyboardEvent) {
     if (event.key !== "Enter" || event.isComposing) return;
+    if (input.value.trim()) pending = input.value;
     remember();
     showHistory();
   }

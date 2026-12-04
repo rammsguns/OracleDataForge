@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { after, beforeEach } from "node:test";
-import { Window } from "happy-dom";
+import { Window, type HTMLInputElement as HappyInput } from "happy-dom";
 import { act, useState } from "react";
 import type { PackageInstallRequest } from "../utils/packageInstall";
 import type { SchemaCompareRequest } from "../utils/schemaCompare";
@@ -427,6 +427,23 @@ test("connection picker sorts and filters without changing selection, and suppor
   assert.deepEqual(changes, ["b"]);
   assert.match(trigger.textContent!, /FINANCE · east:1521 \/ billing/);
   assert.equal(trigger.getAttribute("aria-expanded"), "false");
+
+  await click(trigger);
+  const reopened = host.querySelector<HappyInput>('input[aria-label="Search source connections"]')!;
+  const setValue = Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => {
+    setValue.call(reopened, "billing");
+    reopened.dispatchEvent(new browser.Event("input", { bubbles: true }));
+  });
+  const clear = host.querySelector('[aria-label="Clear source connection search"]')!;
+  await act(async () => (clear as unknown as HTMLElement).focus());
+  await click(clear);
+  assert.equal(reopened.value, "");
+  assert.deepEqual([...reopened.list!.options].map(option => option.value), ["billing"]);
+  const historyKey = new browser.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  await act(async () => reopened.dispatchEvent(historyKey));
+  assert.equal(historyKey.defaultPrevented, false);
+  assert.equal(browser.document.activeElement, reopened);
 });
 
 test("changing source through the enhanced picker invalidates the old object inventory", async t => {
