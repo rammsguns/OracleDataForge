@@ -187,6 +187,8 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.22 — 2026-12-03</div>
+              <p className="mt-1 mb-2">Search and filter fields, including editor Find boxes, suggest up to 10 recent searches. Reloading or reopening the app clears the history.</p>
               <div className="font-mono text-accenthi">1.4.21 — 2026-12-03</div>
               <p className="mt-1 mb-2">Indent SQL and PL/SQL with Tab, follow matching parentheses and indentation guides, and edit visible code while blocks and nested queries stay folded. Worksheets and PL/SQL editors remember their folds when reopened.</p>
               <div className="font-mono text-accenthi">1.4.20 — 2026-12-03</div>

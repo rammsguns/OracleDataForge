@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useState, useEffect, useRef, useMemo, useId } from "react";
 import { api } from "../utils/api";
 import type { CompareCatalog, DeploymentTablespaces } from "../utils/schemaCompare";
@@ -64,7 +65,7 @@ export default function PackageInstall({ sourceId, targetId, catalogs, tablespac
     <h3 className="font-semibold">Package install · DEV → PROD</h3>
     <p className="text-mute">Select source packages. Discover transitive dependencies, check their presence on the target, and build a reviewed install script. Existing dependencies are retained without comparing their DDL; selected packages are compared during script generation.</p>
     <fieldset disabled={busy} className="space-y-3">
-      <input aria-label="Search source packages" className={inputCls} placeholder="Search source packages…" value={search} onChange={e => setSearch(e.target.value)} />
+      <SearchInput historyKey="package-install" aria-label="Search source packages" className={inputCls} placeholder="Search source packages…" value={search} onChange={e => setSearch(e.target.value)} />
       <div className="max-h-52 overflow-auto border border-bdr rounded">{available.filter(o => o.name.toLowerCase().includes(search.toLowerCase())).map(o => <label key={o.name} className="flex items-center gap-2 border-b border-bdrsoft p-2">
         <input aria-label={`Install package ${o.name}`} type="checkbox" checked={packages.has(o.name)} onChange={() => { setPackages(change(packages, o.name)); setPlan(null); setPreview(false); setSeeds(new Set()); setShowInsertSuggestions(false); }} />
         <span className="font-mono">{o.name}</span><span className="ml-auto text-mute">{target.has(o.name) ? "Present on target" : "Missing on target"}</span>

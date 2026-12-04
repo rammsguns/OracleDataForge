@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -757,7 +758,7 @@ export default function Sidebar() {
       <div className="desktop-connection-search p-2.5 border-b border-bdrsoft flex items-center gap-1.5 shrink-0">
         <div className="relative flex-1 min-w-0">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-mute" />
-          <input
+          <SearchInput historyKey="explorer"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);

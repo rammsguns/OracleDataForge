@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useMemo, useState } from "react";
 import { CircleCheck, CircleX, Clock3, Play, Search, Star, Tag, Trash2 } from "lucide-react";
 import { useStudio } from "../state/store";
@@ -33,7 +34,7 @@ export default function QueryHistory() {
         <div className="flex items-center gap-2 px-3 py-2 border-b border-bdrsoft shrink-0">
           <div className="relative flex-1 max-w-72">
             <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-mute" />
-            <input
+            <SearchInput historyKey="query-history"
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search history & tags…"

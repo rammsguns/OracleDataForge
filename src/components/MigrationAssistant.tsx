@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowRight, CheckCircle2, Copy, Diff, EyeOff, GitCompareArrows, PencilLine, PlusCircle, ShieldAlert, XCircle } from "lucide-react";
 import { useStudio } from "../state/store";
@@ -568,7 +569,7 @@ export default function MigrationAssistant() {
                   {actionable.length} table(s) differ — select which to migrate{inSync ? ` · ${inSync} in sync` : ""}
                 </h3>
                 <div className="flex items-center gap-2 flex-wrap mb-2">
-                  <input
+                  <SearchInput historyKey="migration-tables"
                     value={filter}
                     onChange={(e) => setFilter(e.target.value)}
                     placeholder="Filter tables…"

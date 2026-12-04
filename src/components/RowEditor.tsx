@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, ArrowDown, ArrowUp, ChevronRight, CircleAlert, Filter, Lock, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { useStudio } from "../state/store";
@@ -292,7 +293,7 @@ export default function RowEditor({ table, connId }: { table: string; connId: st
         {data.truncated && <Badge tone="warn">truncated</Badge>}
         <div className="relative">
           <Filter size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-mute" />
-          <input
+          <SearchInput historyKey="row-editor-rows"
             value={filter}
             onChange={(e) => { setFilter(e.target.value); setPage(0); }}
             placeholder="Filter rows…"
@@ -300,7 +301,7 @@ export default function RowEditor({ table, connId }: { table: string; connId: st
             className="h-7 w-44 rounded border border-bdr bg-panel2 pl-7 pr-2 text-[12px] text-ink placeholder:text-mute focus:border-accent focus:outline-none"
           />
         </div>
-        <input
+        <SearchInput historyKey="row-editor-columns"
           value={columnSearch}
           onChange={(e) => setColumnSearch(e.target.value)}
           placeholder="Search columns…"

@@ -3,15 +3,16 @@ import { AlignLeft, Braces, Columns3, Redo2, Save, Search, Undo2 } from "lucide-
 import { Compartment, countColumn, EditorSelection, EditorState, type Text } from "@codemirror/state";
 import {
   crosshairCursor, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers,
-  rectangularSelection,
+  rectangularSelection, ViewPlugin, type ViewUpdate,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, redo, undo } from "@codemirror/commands";
 import { bracketMatching, HighlightStyle, foldGutter, foldKeymap, syntaxHighlighting } from "@codemirror/language";
-import { openSearchPanel, searchKeymap } from "@codemirror/search";
+import { openSearchPanel, searchKeymap, searchPanelOpen } from "@codemirror/search";
 import { json } from "@codemirror/lang-json";
 import { tags } from "@lezer/highlight";
 import { useStudio } from "../state/store";
 import type { Tab } from "../types";
+import { attachSearchHistory } from "../utils/searchHistory";
 import { download } from "../utils/sql";
 import { alignTextOn, formatJsonText } from "../utils/textDocument";
 import { Btn } from "./ui";
@@ -53,6 +54,37 @@ const columnExtension = (enabled: boolean) => rectangularSelection({
   eventFilter: event => event.button === 0 && (enabled || event.altKey),
 });
 
+// Use the existing CodeMirror search panel and attach history when its Find field receives focus.
+const findHistory = ViewPlugin.fromClass(class {
+  private input?: HTMLInputElement;
+  private detach?: () => void;
+
+  constructor(private readonly view: EditorView) {
+    view.dom.addEventListener("focusin", this.onFocus);
+  }
+
+  private onFocus = (event: FocusEvent) => {
+    const input = event.target as HTMLInputElement;
+    if (!input.matches(".cm-search input[main-field]") || input === this.input) return;
+    this.detach?.();
+    this.input = input;
+    this.detach = attachSearchHistory(input, "text-editor-find");
+  };
+
+  update(update: ViewUpdate) {
+    if (this.input && !searchPanelOpen(update.state)) {
+      this.detach?.();
+      this.detach = undefined;
+      this.input = undefined;
+    }
+  }
+
+  destroy() {
+    this.view.dom.removeEventListener("focusin", this.onFocus);
+    this.detach?.();
+  }
+});
+
 export default function TextEditor({ tab, active }: { tab: Tab; active: boolean }) {
   const { setTabDirty, toast } = useStudio();
   const host = useRef<HTMLDivElement>(null);
@@ -84,7 +116,7 @@ export default function TextEditor({ tab, active }: { tab: Tab; active: boolean 
         rectangle.of(columnExtension(false)),
         language.of(/\.json$/i.test(tab.title) ? jsonExtensions : []),
         keymap.of([...searchKeymap, ...historyKeymap, ...foldKeymap, ...defaultKeymap]),
-        theme,
+        theme, findHistory,
         EditorView.updateListener.of(update => {
           if (!update.docChanged) return;
           if (saved.current) setTabDirty(tab.id, !update.state.doc.eq(saved.current));

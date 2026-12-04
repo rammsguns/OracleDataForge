@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, CalendarClock, FileText, RefreshCw, Search } from "lucide-react";
 import { useStudio } from "../state/store";
@@ -132,7 +133,7 @@ function JobRuns({ connId, schema, initialJob }: { connId: string; schema: strin
           <button key={id} type="button" aria-pressed={view === id} onClick={() => { setView(id); setStatus("all"); if (id === "running") setHours(0); if (id === "slow") setSort("duration"); }} className={`rounded-md px-3 py-1.5 text-[12px] ${view === id ? "bg-accentdim text-accenthi" : "text-mute hover:bg-panel2"}`}>{label}</button>)}
       </div>
       <div className="flex flex-wrap items-end gap-2 px-3 pb-3 border-b border-bdrsoft">
-        <label className="text-[10.5px] text-mute" title="Search job names, steps, error codes, and the first 1,000 characters of Oracle details">Search job, step, error<div className="relative mt-1"><Search size={12} className="absolute left-2 top-2 text-mute" /><input aria-label="Search jobs" value={search} onChange={e => setSearch(e.target.value)} placeholder="Job name or error…" className={`${inputCls} pl-7 w-56`} /></div></label>
+        <label className="text-[10.5px] text-mute" title="Search job names, steps, error codes, and the first 1,000 characters of Oracle details">Search job, step, error<div className="relative mt-1"><Search size={12} className="absolute left-2 top-2 text-mute" /><SearchInput historyKey="job-runs" aria-label="Search jobs" value={search} onChange={e => setSearch(e.target.value)} placeholder="Job name or error…" className={`${inputCls} pl-7 w-56`} /></div></label>
         <label className="text-[10.5px] text-mute">Status<select aria-label="Filter run status" value={status} onChange={e => setStatus(e.target.value)} className={`${inputCls} mt-1 w-auto`}><option value="all">All statuses</option>{statuses.map(value => <option key={value}>{value}</option>)}</select></label>
         <label className="text-[10.5px] text-mute">Started within<select aria-label="Filter start time" value={hours} onChange={e => setHours(Number(e.target.value))} className={`${inputCls} mt-1 w-auto`}><option value={0}>All loaded runs</option><option value={1}>Last hour</option><option value={24}>Last 24 hours</option><option value={168}>Last 7 days</option><option value={720}>Last 30 days</option></select></label>
         <label className="text-[10.5px] text-mute">Slow ≥ seconds<input aria-label="Slow job threshold in seconds" type="number" min={1} max={31536000} value={slowSeconds} onChange={e => setSlowSeconds(Math.max(1, Math.min(31536000, Number(e.target.value) || 1)))} className={`${inputCls} mt-1 w-28`} /></label>

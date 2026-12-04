@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useMemo, useState } from "react";
 import { FileCode2, FunctionSquare, Search, X } from "lucide-react";
 import type { RoutineMember } from "../utils/api";
@@ -19,7 +20,7 @@ export default function RoutineNavigator({ members, selected, onSelect, disabled
   return <aside className="routine-navigator" aria-label="Callable routines">
     <div className="desktop-pane-heading"><FileCode2 size={14} /> Procedures &amp; Functions</div>
     <div className="routine-filters">
-      <div className="routine-search"><Search size={13} /><input aria-label="Search procedures and functions" placeholder="Name, parameter, or type…" value={search} onChange={event => setSearch(event.target.value)} />{search && <button type="button" aria-label="Clear routine search" onClick={() => setSearch("")}><X size={12} /></button>}</div>
+      <div className="routine-search"><Search size={13} /><SearchInput historyKey="routine-navigator" aria-label="Search procedures and functions" placeholder="Name, parameter, or type…" value={search} onChange={event => setSearch(event.target.value)} />{search && <button type="button" aria-label="Clear routine search" onClick={() => setSearch("")}><X size={12} /></button>}</div>
       <select aria-label="Routine type" value={kind} onChange={event => setKind(event.target.value)}><option value="ALL">All routines</option><option value="PROCEDURE">Procedures</option><option value="FUNCTION">Functions</option></select>
       <div className="routine-match-count" role="status">{filtered.length} of {members.length} routines</div>
     </div>
