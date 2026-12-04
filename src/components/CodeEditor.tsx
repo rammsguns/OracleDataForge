@@ -5,6 +5,7 @@ import { useEditorUndo } from "./useEditorUndo";
 import { CODE_INDENT_HINT, CODE_INDENT_WIDTH, plsqlNewline, useEditorIndentation } from "./useEditorIndentation";
 import { useEditorTools } from "./EditorTools";
 import { useSqlReading } from "./useSqlReading";
+import { objectDdlHint, useEditorObjectDdl, type OpenObjectDdl } from "./useEditorObjectDdl";
 import { FoldedSqlEditor, SqlFoldToggle, useSqlFolding } from "./SqlFolding";
 import type { FoldedSqlControl, FoldedSqlPaint } from "./FoldedSqlEditor";
 import { plsqlFoldKey } from "../utils/sqlFoldPreferences";
@@ -38,6 +39,7 @@ const CLS: Record<string, string> = {
 export interface CodeEditorHandle {
   /** Move the caret to a 1-based line/column, select to end of line and scroll it into view. */
   goTo: (line: number, col: number) => void;
+  goToOffset: (offset: number) => void;
   focus: () => void;
   /** Open the find bar and focus its input — the toolbar Find button, and Ctrl+F from outside. */
   openFind: (withReplace?: boolean) => void;
@@ -57,11 +59,12 @@ const CodeEditor = forwardRef<
     errorLine?: number | null;
     /** Ctrl+Enter / Ctrl+S */
     onCompile?: () => void;
+    onOpenObjectDdl?: OpenObjectDdl;
     ariaLabel?: string;
     historyKey?: string;
     foldKey?: string;
   }
->(function CodeEditor({ value, onChange, readOnly, errorLine, onCompile, ariaLabel, historyKey, foldKey = historyKey }, ref) {
+>(function CodeEditor({ value, onChange, readOnly, errorLine, onCompile, onOpenObjectDdl, ariaLabel, historyKey, foldKey = historyKey }, ref) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const foldedEditor = useRef<FoldedSqlControl>(null);
   const focusEditor = () => {
@@ -81,6 +84,7 @@ const CodeEditor = forwardRef<
     undoHistory.recordChange(next, meta);
   });
   const preRef = useRef<HTMLPreElement>(null);
+  const objectDdl = useEditorObjectDdl(value, onOpenObjectDdl, false, offset => selectRange(offset, offset));
   const gutterRef = useRef<HTMLDivElement>(null);
   const reading = useSqlReading({
     value, textarea: taRef, overlay: preRef, lineHeight: LINE_H,
@@ -244,6 +248,7 @@ const CodeEditor = forwardRef<
   };
 
   useImperativeHandle(ref, () => ({
+    goToOffset(offset) { selectRange(offset, offset); },
     goTo(line, col) {
       const l = Math.min(Math.max(1, line), lines.length);
       const lineStart = lines.slice(0, l - 1).reduce((a, s) => a + s.length + 1, 0);
@@ -542,7 +547,12 @@ const CodeEditor = forwardRef<
           onKeyUp={e => reading.syncCaret(e.currentTarget)}
           tabIndex={folding.active ? -1 : undefined}
           onFocus={e => reading.syncCaret(e.currentTarget)}
-          onClick={e => { completion.inputProps.onClick(); reading.syncCaret(e.currentTarget); }}
+          onClick={e => {
+            completion.inputProps.onClick();
+            reading.syncCaret(e.currentTarget);
+            objectDdl.textarea(e, preRef.current, reading.toSourceOffset);
+          }}
+          onContextMenu={e => objectDdl.textarea(e, preRef.current, reading.toSourceOffset)}
           onBlur={() => { completion.inputProps.onBlur(); indentation.onBlur(); }}
           onSelect={e => {
             reading.syncCaret(e.currentTarget);
@@ -553,7 +563,7 @@ const CodeEditor = forwardRef<
           wrap="off"
           spellCheck={false}
           aria-label={ariaLabel ?? "Code editor"}
-          title={readOnly ? undefined : `Code suggestions: Ctrl+Space. ${CODE_INDENT_HINT}`}
+          title={[!readOnly && `Code suggestions: Ctrl+Space. ${CODE_INDENT_HINT}`, objectDdlHint].filter(Boolean).join(" ")}
           className="absolute inset-0 w-full h-full resize-none bg-transparent text-transparent caret-[var(--accent)] outline-none overflow-y-auto overflow-x-hidden"
           style={sharedStyle}
         />
@@ -576,11 +586,13 @@ const CodeEditor = forwardRef<
           undoHistory.syncRange(Math.min(anchor, head), Math.max(anchor, head));
           syncActiveFromCaret(sourceStart);
         }}
+        onObjectPointer={objectDdl.pointer}
         onUnfoldLast={folding.resume}
         onKeyDown={event => { if (!undoHistory.onKeyDown(event)) handleEditorShortcut(event); }} />}
       </div>
       {!folding.active && <HorizontalScrollbar target={taRef} contentKey={value} />}
       {editor.problems}
+      {objectDdl.menu}
     </div>
   );
 });

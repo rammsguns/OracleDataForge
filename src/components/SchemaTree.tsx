@@ -61,10 +61,19 @@ export function SchemaGroupHeader({ label, kind, count, open, ...props }: {
   </button>;
 }
 
-export function SchemaObjectRow({ name, kind, disabledObject = false, invalid = false, tracked = false, rowCount, ...props }: {
+export function SchemaObjectRow({ name, kind, disabledObject = false, invalid = false, tracked = false, rowCount, onOpenDdl, onClick, title, ...props }: {
   name: string; kind: string; disabledObject?: boolean; invalid?: boolean; tracked?: boolean; rowCount?: number;
+  onOpenDdl?: () => void;
 } & ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <button {...props} className="w-full flex items-center gap-2 pl-10 pr-2.5 py-[3px] text-[12px] text-soft hover:bg-panel2 hover:text-ink font-mono transition-colors">
+  return <button {...props}
+    title={onOpenDdl ? [title, "Ctrl-click (⌘-click on Mac) to open DDL"].filter(Boolean).join("\n") : title}
+    onClick={event => {
+      if (onOpenDdl && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        onOpenDdl();
+      } else onClick?.(event);
+    }}
+    className="w-full flex items-center gap-2 pl-10 pr-2.5 py-[3px] text-[12px] text-soft hover:bg-panel2 hover:text-ink font-mono transition-colors">
     <span className={disabledObject ? "text-mute" : invalid ? "text-err" : tracked ? "text-ok" : "text-mute"}
       {...(disabledObject ? { role: "img", "aria-label": "disabled" } : invalid ? { role: "img", "aria-label": "invalid" } : {})}>{KIND_ICON[kind]}</span>
     <span className={`truncate${disabledObject ? " text-mute" : ""}`}>{name}</span>

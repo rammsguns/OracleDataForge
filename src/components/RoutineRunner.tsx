@@ -24,6 +24,7 @@ import {
 } from "../utils/api";
 import RoutineNavigator, { routineMemberKey } from "./RoutineNavigator";
 import CodeEditor from "./CodeEditor";
+import { useOpenObjectDdl } from "./useEditorObjectDdl";
 import ResultsGrid from "./ResultsGrid";
 import { Badge, Btn, EmptyState, Spinner, inputCls } from "./ui";
 import { generateRoutineBlock } from "../utils/plsqlBlock";
@@ -50,6 +51,7 @@ const isInput = (p: RoutineParam) => p.direction !== "OUT";
 function LiveRoutineRunner({ connId, routine }: { connId: string; routine: string }) {
   const s = useStudio();
   const conn = s.connections.find((c) => c.id === connId);
+  const openObjectDdl = useOpenObjectDdl(connId);
   const memKey = runKey(connId, routine);
   const mem = getRunBuffer(memKey);
 
@@ -509,7 +511,7 @@ function LiveRoutineRunner({ connId, routine }: { connId: string; routine: strin
             </header>
             <div className="h-80 border-b border-bdrsoft">
               <CodeEditor value={block} onChange={(v) => setBlock(v)} onCompile={() => void runBlock()} ariaLabel="PL/SQL block to run"
-                foldKey={JSON.stringify(["routine-block", memKey, mKey])} />
+                foldKey={JSON.stringify(["routine-block", memKey, mKey])} onOpenObjectDdl={openObjectDdl} />
             </div>
             <p className="px-3 py-2 text-[11.5px] text-mute">
               Runs verbatim on <span className="text-soft">{conn?.name}</span> — Ctrl+Enter runs it, Ctrl+F searches. Every{" "}

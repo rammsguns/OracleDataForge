@@ -194,7 +194,7 @@ export default function Workspace() {
             open tab; closing the tab removes its editor from memory. */}
         {canView("object") && s.tabs.filter((tab) => tab.kind === "object").map((tab) => (
           <div key={tab.id} className="h-full min-h-0" hidden={tab.id !== active.id}>
-            <AiToolPanel tab={tab}><ObjectEditor object={tab.payload!} tabId={tab.id} /></AiToolPanel>
+            <AiToolPanel tab={tab}><ObjectEditor object={tab.payload!} tabId={tab.id} routineSource={tab.routineSource} /></AiToolPanel>
           </div>
         ))}
         {/* AI discussions survive navigation for every document/tool. Document views

@@ -49,11 +49,13 @@ function UserObjectGroup({ connId, owner, type, label, kind, search }: {
         : `SELECT * FROM all_objects\nWHERE owner = ${literal(owner)} AND object_name = ${literal(object.name)} AND object_type = ${literal(object.type)};`;
     s.openSqlWorksheet(sql, `${owner}.${object.name}`);
   };
+  const openDdl = ({ name, type }: CompareObject) =>
+    s.openTab("object", `${owner}.${name} (${type})`, ownedObjectPayload({ connId, owner, name, type }));
   const query = search.trim().toLowerCase();
   const filtered = (objects ?? []).filter(object => owner.toLowerCase().includes(query) || object.name.toLowerCase().includes(query));
   return <div className="group/grp">
     {selected && <ContextMenu {...menuPosition} onClose={() => setSelected(null)} items={[
-      { label: "Show DDL / Source…", action: () => s.openTab("object", `${owner}.${selected.name} (${selected.type})`, ownedObjectPayload({ connId, owner, name: selected.name, type: selected.type })) },
+      { label: "Show DDL / Source…", action: () => openDdl(selected) },
       { label: "Open query", action: () => openObject(selected) },
     ]} />}
     <div className="flex items-center pr-1.5">
@@ -62,7 +64,10 @@ function UserObjectGroup({ connId, owner, type, label, kind, search }: {
     </div>
     {open && (error ? <p role="alert" className="pl-10 text-err break-words">{error}</p> : !objects ? <div className="pl-10"><Spinner /></div> : <>
       {filtered.length === 0 && <p role="status" className="pl-10 py-1 text-mute text-[12px]">No objects match.</p>}
-      {filtered.slice(0, shown).map(object => <SchemaObjectRow key={object.name} name={object.name} kind={kind} title={`${owner}.${object.name} — double-click to show DDL / source`} onClick={() => openObject(object)} onDoubleClick={() => s.openTab("object", `${owner}.${object.name} (${object.type})`, ownedObjectPayload({ connId, owner, name: object.name, type: object.type }))} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); setMenuPosition({ x: event.clientX, y: event.clientY }); setSelected(object); }} />)}
+      {filtered.slice(0, shown).map(object => <SchemaObjectRow key={object.name} name={object.name} kind={kind}
+        title={`${owner}.${object.name} — double-click to show DDL / source`}
+        onClick={() => openObject(object)} onOpenDdl={() => openDdl(object)} onDoubleClick={() => openDdl(object)}
+        onContextMenu={event => { event.preventDefault(); event.stopPropagation(); setMenuPosition({ x: event.clientX, y: event.clientY }); setSelected(object); }} />)}
       {filtered.length > shown && <button className="pl-10 text-accenthi text-[11px] py-1" onClick={() => setShown(value => value + PAGE)}>Show {Math.min(PAGE, filtered.length - shown)} more</button>}
     </>)}
   </div>;

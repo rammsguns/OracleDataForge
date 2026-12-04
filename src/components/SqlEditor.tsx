@@ -5,6 +5,7 @@ import { useEditorUndo } from "./useEditorUndo";
 import { CODE_INDENT_HINT, CODE_INDENT_WIDTH, useEditorIndentation } from "./useEditorIndentation";
 import { useEditorTools } from "./EditorTools";
 import { useSqlReading } from "./useSqlReading";
+import { objectDdlHint, useEditorObjectDdl, type OpenObjectDdl } from "./useEditorObjectDdl";
 import { FoldedSqlEditor, SqlFoldToggle, useSqlFolding } from "./SqlFolding";
 import type { FoldedSqlControl, FoldedSqlPaint } from "./FoldedSqlEditor";
 import { worksheetFoldKey } from "../utils/sqlFoldPreferences";
@@ -31,6 +32,7 @@ export default function SqlEditor({
   onChange,
   errorLine,
   onRun,
+  onOpenObjectDdl,
   onSelectionChange,
   historyKey,
   fileName,
@@ -41,6 +43,7 @@ export default function SqlEditor({
   onChange: (v: string) => void;
   errorLine?: number | null;
   onRun?: () => void;
+  onOpenObjectDdl?: OpenObjectDdl;
   onSelectionChange?: (start: number, end: number) => void;
   historyKey?: string;
   fileName?: string;
@@ -63,6 +66,7 @@ export default function SqlEditor({
   const storageKey = historyKey ? worksheetFoldKey(historyKey) : undefined;
   const folding = useSqlFolding({ source: value, worksheet: true, storageKey, fileName, textarea: taRef, lineHeight: LINE_H });
   const preRef = useRef<HTMLPreElement>(null);
+  const objectDdl = useEditorObjectDdl(value, onOpenObjectDdl, true, offset => jumpToRoutine(offset));
   const measureRef = useRef<HTMLSpanElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const undoHistory = useEditorUndo({ value, onChange, taRef, historyKey,
@@ -202,6 +206,21 @@ export default function SqlEditor({
   // highlight layer's children, and the browser can clamp its scrollTop mid-swap,
   // leaving the colours offset from the text. The textarea is the source of truth.
   useEffect(syncScroll);
+
+  const jumpToRoutine = (offset: number) => {
+    if (foldedEditor.current?.select(offset, offset)) return;
+    const ta = taRef.current;
+    if (!ta) return;
+    ta.focus();
+    const caret = reading.toCaretOffset(offset);
+    ta.setSelectionRange(caret, caret);
+    reading.syncCaret(ta);
+    undoHistory.syncSelection();
+    onSelectionChange?.(offset, offset);
+    const line = value.slice(0, offset).split("\n").length;
+    ta.scrollTop = Math.max(0, (line - 1) * LINE_H + 10 - ta.clientHeight / 2);
+    syncScroll();
+  };
 
   const navigateFind = (direction: 1 | -1) => {
     const ta = taRef.current;
@@ -365,7 +384,12 @@ export default function SqlEditor({
           onKeyUp={e => reading.syncCaret(e.currentTarget)}
           tabIndex={folding.active ? -1 : undefined}
           onFocus={e => reading.syncCaret(e.currentTarget)}
-          onClick={e => { completion.inputProps.onClick(); reading.syncCaret(e.currentTarget); }}
+          onClick={e => {
+            completion.inputProps.onClick();
+            reading.syncCaret(e.currentTarget);
+            objectDdl.textarea(e, preRef.current, reading.toSourceOffset);
+          }}
+          onContextMenu={e => objectDdl.textarea(e, preRef.current, reading.toSourceOffset)}
           onBlur={() => { completion.inputProps.onBlur(); indentation.onBlur(); }}
           onDoubleClick={e => {
             const { selectionStart, selectionEnd } = e.currentTarget;
@@ -382,7 +406,7 @@ export default function SqlEditor({
           wrap="off"
           spellCheck={false}
           aria-label="SQL editor"
-          title={`Code suggestions: Ctrl+Space. ${CODE_INDENT_HINT}`}
+          title={`Code suggestions: Ctrl+Space. ${CODE_INDENT_HINT} ${objectDdlHint}`}
           className="worksheet-sql-input absolute inset-0 w-full h-full resize-none bg-transparent text-transparent caret-[var(--accent)] outline-none"
           style={sharedStyle}
         />
@@ -405,6 +429,7 @@ export default function SqlEditor({
           undoHistory.syncRange(Math.min(anchor, head), Math.max(anchor, head));
           onSelectionChange?.(sourceStart, sourceEnd);
         }}
+        onObjectPointer={objectDdl.pointer}
         onDoubleClick={(start, end) => {
           const word = selectedWorksheetWord(value, start, end);
           if (word) addMark(word, "word");
@@ -414,6 +439,7 @@ export default function SqlEditor({
       </div>
       {!folding.active && <HorizontalScrollbar target={taRef} contentKey={value} />}
       {editor.problems}
+      {objectDdl.menu}
     </div>
   );
 }

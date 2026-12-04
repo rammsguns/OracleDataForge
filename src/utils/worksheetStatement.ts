@@ -1,5 +1,5 @@
 /** Mask Oracle literals and comments while preserving offsets and line breaks. */
-export function maskWorksheetSql(sql: string, maskLiterals = true, includeAnnotations = true): string {
+export function maskWorksheetSql(sql: string, maskLiterals = true, includeAnnotations = true, keepQuotedIdentifiers = false): string {
   const chars = sql.split('');
   const blank = (a: number, b: number) => { for (let j = a; j < b; j++) if (chars[j] !== '\n' && chars[j] !== '\r') chars[j] = ' '; };
   for (let i = 0; i < sql.length;) {
@@ -16,7 +16,8 @@ export function maskWorksheetSql(sql: string, maskLiterals = true, includeAnnota
     }
     if (sql.startsWith('--', i)) { const end = sql.indexOf('\n', i); i = end < 0 ? sql.length : end; }
     else if (sql.startsWith('/*', i)) { const end = sql.indexOf('*/', i + 2); i = end < 0 ? sql.length : end + 2; }
-    else if (/[qQ]/.test(sql[i]) && sql[i + 1] === "'") {
+    else if (/^[nN]?[qQ]'/.test(sql.slice(i, i + 3))) {
+      if (/[nN]/.test(sql[i])) i++;
       const open = sql[i + 2];
       const close = ({ '[': ']', '{': '}', '(': ')', '<': '>' } as Record<string, string>)[open] ?? open;
       const end = sql.indexOf(close + "'", i + 3); i = end < 0 ? sql.length : end + 2;
@@ -24,7 +25,7 @@ export function maskWorksheetSql(sql: string, maskLiterals = true, includeAnnota
       const quote = sql[i++];
       while (i < sql.length) { if (sql[i++] === quote) { if (sql[i] === quote) i++; else break; } }
     } else { i++; continue; }
-    if (maskLiterals || sql.startsWith('--', start) || sql.startsWith('/*', start)) blank(start, i);
+    if ((maskLiterals && !(keepQuotedIdentifiers && sql[start] === '"')) || sql.startsWith('--', start) || sql.startsWith('/*', start)) blank(start, i);
   }
   return chars.join('');
 }
@@ -45,6 +46,10 @@ export function isWorksheetClientDirective(sql: string): boolean {
   return isServerOutputOn(sql) || /^\s*SET\s+(?:DEFINE\s+OFF|(?:ECHO|FEEDBACK|HEADING|VERIFY|TERMOUT|TIMING)\s+(?:ON|OFF)|(?:PAGESIZE|LINESIZE|LONG|LONGCHUNKSIZE)\s+\d+)\s*;?\s*$/i.test(mask(sql));
 }
 
+export function isWorksheetPlsql(code: string): boolean {
+  return /^\s*(?:begin\b|declare\b|create\s+(?:or\s+replace\s+)?(?:(?:non)?editionable\s+)?(?:procedure|function|package|trigger|type)\b|with\s+(?:function|procedure)\b)/i.test(code);
+}
+
 export function statementRanges(sql: string) {
   const code = mask(sql);
   const ranges: { start: number; end: number }[] = [];
@@ -62,7 +67,7 @@ export function statementRanges(sql: string) {
       continue;
     }
     // Stored PL/SQL and anonymous blocks use SQL*Plus's standalone slash delimiter.
-    const block = /^(?:begin\b|declare\b|create\s+(?:or\s+replace\s+)?(?:(?:non)?editionable\s+)?(?:procedure|function|package|trigger|type)\b|with\s+(?:function|procedure)\b)/i.test(code.slice(start));
+    const block = isWorksheetPlsql(code.slice(start));
     const slash = /^[ \t]*\/[ \t]*\r?$/gm;
     slash.lastIndex = start;
     const delimiter = slash.exec(code);

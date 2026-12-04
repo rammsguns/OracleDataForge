@@ -1183,6 +1183,7 @@ export default function Sidebar() {
                   return (
                     <SchemaObjectRow
                       key={name} name={name} kind={g.kind} disabledObject={disabled} invalid={bad} tracked={!!g.invalidSet} rowCount={rowCount}
+                      onOpenDdl={activeConn?.live && g.kind !== "database" ? () => openObjectEditor(name, g.kind) : undefined}
                       title={
                         disabled
                           ? `${hint}\nDISABLED${bad ? " — INVALID" : ""}`

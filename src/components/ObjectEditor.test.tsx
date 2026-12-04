@@ -71,7 +71,7 @@ test('owned objects use the selected owner and connection in the read-only objec
     name: 'PKG',
     type: 'PACKAGE',
     source: 'CREATE OR REPLACE PACKAGE PKG AS END;',
-    bodySource: 'CREATE OR REPLACE PACKAGE BODY PKG AS END;',
+    bodySource: 'CREATE OR REPLACE PACKAGE BODY PKG AS\n  PROCEDURE run_job;\n  PROCEDURE run_job IS BEGIN NULL; END;\nEND;',
     properties: [
       { owner: 'Mixed.Owner', type: 'PACKAGE', objectId: 1, status: 'VALID', created: '2026-11-01 11:00:00', lastDdlTime: '2026-11-10 12:00:00', compilerDiagnostics: { errors: 0, warnings: 1 } },
       { owner: 'Mixed.Owner', type: 'PACKAGE BODY', objectId: 2, status: 'INVALID', created: '2026-11-02 11:00:00', lastDdlTime: bodyModified, compilerDiagnostics: { errors: bodyErrors, warnings: 0 } },
@@ -109,6 +109,11 @@ test('owned objects use the selected owner and connection in the read-only objec
   await act(async () => host.querySelector('button[aria-label="Compare Versions"]')!.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
   assert.match(host.querySelector('[role="dialog"]')!.textContent!, /connection for Mixed\.Owner/);
   assert.equal(history.mock.callCount(), 0);
+  await act(async () => [...host.querySelectorAll('button')].find(button => button.getAttribute('title') === 'Specification')?.click());
+  await act(async () => root.render(<StudioSnapshot value={studio}><ObjectEditor object={ownedObjectPayload({ connId: 'other', owner: 'Mixed.Owner', name: 'PKG', type: 'PACKAGE' })} tabId="owned" routineSource={{ member: 'RUN_JOB' }} /></StudioSnapshot>));
+  const editor = host.querySelector('textarea')!;
+  assert.match(editor.value, /PACKAGE BODY PKG/);
+  assert.equal(editor.selectionStart, editor.value.indexOf('run_job IS'));
 });
 
 test('materialized view details show the last refresh separately from the last DDL change', async t => {

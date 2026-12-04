@@ -3,6 +3,7 @@ import { defaultKeymap, indentMore, indentLess, temporarilySetTabFocusMode } fro
 import { codeFolding, foldEffect, foldGutter, foldedRanges, foldKeymap, foldService, indentUnit } from "@codemirror/language";
 import { Decoration, EditorView, GutterMarker, ViewPlugin, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumberMarkers, lineNumbers } from "@codemirror/view";
 import { useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEventHandler, type RefObject } from "react";
+import { objectDdlHint } from "./useEditorObjectDdl";
 import { tokenize } from "../utils/sql";
 import { sqlFoldRanges, sqlSourceLines, type SqlFoldRange } from "../utils/sqlFolding";
 import { indexSqlReading, sqlParenthesisMarks, sqlTextOffsets } from "../utils/sqlReading";
@@ -43,6 +44,7 @@ interface Props {
   onEdit: (value: string, previous: { from: number; to: number }, selection: { from: number; to: number }) => void;
   onSelection: (selection: Selection) => void;
   onDoubleClick?: (start: number, end: number) => void;
+  onObjectPointer?: (event: MouseEvent, sourceOffset: number) => boolean;
   onUnfoldLast: () => void;
   onKeyDown: KeyboardEventHandler<HTMLDivElement>;
 }
@@ -277,6 +279,15 @@ export default function FoldedSqlEditor(props: Props) {
     if (!host.current) return;
     const initial = latest.current;
     const ownerWindow = host.current.ownerDocument.defaultView ?? window;
+    const objectPointer = (event: MouseEvent, view: EditorView) => {
+      const handle = latest.current.onObjectPointer;
+      if (!handle || (event.type !== "contextmenu" && !(event.ctrlKey || event.metaKey))) return false;
+      if ((event.target as Element | null)?.closest(".sql-fold-placeholder")) return false;
+      const offset = event.clientX || event.clientY
+        ? view.posAtCoords({ x: event.clientX, y: event.clientY })
+        : view.state.selection.main.head;
+      return offset != null && handle(event, sqlTextOffsets(raw.current).toSourceOffset(offset));
+    };
     let completionFrame = 0;
     const foldRanges = new WeakMap<EditorState["doc"], Map<number, SqlFoldRange>>();
     const remember = (view: EditorView, updateFile = true) => {
@@ -289,7 +300,7 @@ export default function FoldedSqlEditor(props: Props) {
       doc: initial.value,
       extensions: [
         editorTheme,
-        EditorView.contentAttributes.of({ "aria-label": initial.ariaLabel, spellcheck: "false" }),
+        EditorView.contentAttributes.of({ "aria-label": initial.ariaLabel, spellcheck: "false", ...(initial.onObjectPointer && { title: objectDdlHint }) }),
         completionConfig.current.of([]),
         access.current.of(accessMode(!!initial.readOnly)),
         EditorState.tabSize.of(CODE_INDENT_WIDTH), indentUnit.of(CODE_INDENT),
@@ -301,6 +312,8 @@ export default function FoldedSqlEditor(props: Props) {
           scroll: () => { completionRef.current.close(); },
           compositionstart: () => { completionRef.current.startComposition(); },
           compositionend: () => { completionRef.current.endComposition(); },
+          click: objectPointer,
+          contextmenu: objectPointer,
           dblclick: (_event, view) => {
             const { from, to } = view.state.selection.main;
             const offsets = sqlTextOffsets(raw.current);

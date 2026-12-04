@@ -1,5 +1,5 @@
 import { registerConnectionPasswordRoute } from "./connectionPassword.ts";
-import { ownedObjectSource, visibleOwnedObjectSource } from "./ownedObjectSource.ts";
+import { ownedObjectSource, resolveObjectReference, resolveRoutineReference, visibleOwnedObjectSource } from "./ownedObjectSource.ts";
 import { mapObjectProperties, mapTableStatistics, withObjectDetails, type ObjectProperties } from "./objectProperties.ts";
 import { readDeploymentTablespaces } from './deploymentTablespaces.ts';
 import { readPerformanceResources, type ResourceReport } from "./performanceResources.ts";
@@ -7148,6 +7148,31 @@ app.post("/api/connections/:id/package-presence", requireSchemaMetadataAccess, (
     const peers = packageCollaboration.heartbeat(key, editorId, owner, displayName, editing === true && FULL_ACCESS_ROLES.includes(res.locals.role as Role) && !c.readOnly, part, Date.now(), res.locals.userEmail ?? null);
     res.json({ peers });
   } catch (e) { res.status(409).json({ error: errMsg(e) }); }
+});
+
+app.post("/api/connections/:id/resolve-object", requireSchemaMetadataAccess, async (req, res) => {
+  const c = registry.get(routeId(req));
+  if (!c) return res.status(404).json({ error: "Unknown connection (backend may have restarted — recreate it)" });
+  const { parts, scopeOwner = "", transactionId, routine = false, scopePackage = "" } = req.body ?? {};
+  const validName = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 128;
+  if (!Array.isArray(parts) || parts.length < 1 || parts.length > 3 || !parts.every(validName) ||
+      (scopeOwner !== "" && !validName(scopeOwner)) || (scopePackage !== "" && !validName(scopePackage)) ||
+      typeof routine !== "boolean" || (transactionId !== undefined && typeof transactionId !== "string")) {
+    return res.status(400).json({ error: "Invalid object reference." });
+  }
+  const resolve = (conn: oracledb.Connection) => routine
+    ? resolveRoutineReference(conn, parts, scopeOwner, scopePackage) : resolveObjectReference(conn, parts, scopeOwner);
+  try {
+    if (transactionId) {
+      res.json(await worksheetSessions.use(transactionId, worksheetOwner(req), c.id, resolve));
+    } else {
+      const conn = await getOraConn(c);
+      try { res.json(await resolve(conn)); }
+      finally { await conn.close(); }
+    }
+  } catch (e) {
+    res.status(500).json({ error: withNetworkHint(errMsg(e), c.host) });
+  }
 });
 
 /** Real source/DDL of one object, for the Object Editor: ?name= */
