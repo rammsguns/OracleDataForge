@@ -1,9 +1,15 @@
 import HorizontalScrollbar from "./HorizontalScrollbar";
 import { useCodeCompletion } from "./useCodeCompletion";
 import { useEditorUndo } from "./useEditorUndo";
+import { CODE_INDENT_HINT, CODE_INDENT_WIDTH, plsqlNewline, useEditorIndentation } from "./useEditorIndentation";
 import { useEditorTools } from "./EditorTools";
+import { useSqlReading } from "./useSqlReading";
+import { FoldedSqlEditor, SqlFoldToggle, useSqlFolding } from "./SqlFolding";
+import type { FoldedSqlControl, FoldedSqlPaint } from "./FoldedSqlEditor";
+import { plsqlFoldKey } from "../utils/sqlFoldPreferences";
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -38,9 +44,6 @@ export interface CodeEditorHandle {
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Lines ending in these open a block — Enter indents one level deeper. */
-const OPENS_BLOCK = /\b(then|loop|begin|declare|is|as|else)\s*$/i;
-
 /** Editable PL/SQL/SQL editor: gutter, syntax highlight, auto-indent, find & replace,
  *  and imperative goTo() so compilation errors can jump to their line/column. */
 const CodeEditor = forwardRef<
@@ -55,15 +58,35 @@ const CodeEditor = forwardRef<
     onCompile?: () => void;
     ariaLabel?: string;
     historyKey?: string;
+    foldKey?: string;
   }
->(function CodeEditor({ value, onChange, readOnly, errorLine, onCompile, ariaLabel, historyKey }, ref) {
+>(function CodeEditor({ value, onChange, readOnly, errorLine, onCompile, ariaLabel, historyKey, foldKey = historyKey }, ref) {
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const editor = useEditorTools(value, taRef, errorLine);
+  const foldedEditor = useRef<FoldedSqlControl>(null);
+  const focusEditor = () => {
+    if (foldedEditor.current) foldedEditor.current.focus();
+    else taRef.current?.focus();
+  };
+  const editor = useEditorTools(value, taRef, errorLine, offset => foldedEditor.current?.select(offset, offset) ?? false);
   const LINE_H = editor.lineHeight;
-  const undoHistory = useEditorUndo({ value, onChange, taRef, readOnly, historyKey });
+  const storageKey = foldKey ? plsqlFoldKey(foldKey) : undefined;
+  const folding = useSqlFolding({ source: value, storageKey, textarea: taRef, lineHeight: LINE_H });
+  const undoHistory = useEditorUndo({ value, onChange, taRef, readOnly, historyKey,
+    restoreSelection: (start, end) => foldedEditor.current?.restore(start, end) ?? false,
+  });
   const completion = useCodeCompletion(taRef, value, undoHistory.recordChange, readOnly);
+  const indentation = useEditorIndentation(value, (next, meta) => {
+    undoHistory.syncSelection();
+    undoHistory.recordChange(next, meta);
+  });
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
+  const reading = useSqlReading({
+    value, textarea: taRef, overlay: preRef, lineHeight: LINE_H,
+    syncScroll: () => syncScroll(),
+    navigateFolded: (start, end) => foldedEditor.current?.select(start, end) ?? false,
+    onNavigate: undoHistory.syncSelection,
+  });
   const findRef = useRef<HTMLInputElement>(null);
   const [fr, setFr] = useState({
     withReplace: false,
@@ -79,6 +102,7 @@ const CodeEditor = forwardRef<
   const [activeIdx, setActiveIdx] = useState(-1);
 
   const lines = value.split("\n");
+  const gutterWidth = Math.max(62, String(lines.length).length * editor.fontSize * 0.65 + 32);
   const tokens = useMemo(() => tokenize(value), [value]);
   const { windowed, syncWindow } = useHighlightWindow(value, tokens, taRef, LINE_H);
   /**
@@ -122,6 +146,12 @@ const CodeEditor = forwardRef<
   const MATCH_CLS = "bg-warn/25 rounded-[2px]";
   const ACTIVE_CLS = "bg-accent/45 rounded-[2px]";
 
+  const paintFoldedMarks = useCallback<FoldedSqlPaint>((from, to) => matches.flatMap(({ start, end }, index) =>
+    (fr.highlightAll || index === activeIdx) && start < end && start < to && end > from
+      ? [{ start, end, attributes: { class: index === activeIdx ? ACTIVE_CLS : MATCH_CLS } }]
+      : [],
+  ), [matches, fr.highlightAll, activeIdx]);
+
   /**
    * Render the coloured token spans, cutting any token a hit runs through so the match can
    * carry its own background. Splitting here rather than stacking a second overlay keeps one
@@ -142,7 +172,7 @@ const CodeEditor = forwardRef<
       if (mi >= hits.length || hits[mi].start >= b) {
         out.push(
           <span key={i} className={CLS[t.cls]}>
-            {t.text}
+            {reading.paint(t.text, a)}
           </span>
         );
         return;
@@ -154,14 +184,14 @@ const CodeEditor = forwardRef<
       while (cursor < b) {
         const m = j < hits.length ? hits[j] : null;
         if (!m || m.start >= b) {
-          parts.push(<span key={k++}>{value.slice(cursor, b)}</span>);
+          parts.push(<span key={k++}>{reading.paint(value.slice(cursor, b), cursor)}</span>);
           break;
         }
-        if (m.start > cursor) parts.push(<span key={k++}>{value.slice(cursor, m.start)}</span>);
+        if (m.start > cursor) parts.push(<span key={k++}>{reading.paint(value.slice(cursor, m.start), cursor)}</span>);
         const end = Math.min(m.end, b);
         parts.push(
           <span key={k++} className={j === activeIdx ? ACTIVE_CLS : MATCH_CLS}>
-            {value.slice(Math.max(cursor, m.start), end)}
+            {reading.paint(value.slice(Math.max(cursor, m.start), end), Math.max(cursor, m.start))}
           </span>
         );
         cursor = end;
@@ -179,8 +209,10 @@ const CodeEditor = forwardRef<
   const syncScroll = () => {
     const ta = taRef.current;
     if (!ta) return;
+    folding.syncGuides(ta);
     if (preRef.current) {
       preRef.current.scrollTop = ta.scrollTop;
+      preRef.current.style.setProperty("--sql-editor-scroll-left", ta.scrollLeft + "px");
       preRef.current.scrollLeft = ta.scrollLeft;
     }
     if (gutterRef.current) gutterRef.current.scrollTop = ta.scrollTop;
@@ -201,10 +233,12 @@ const CodeEditor = forwardRef<
   };
 
   const selectRange = (start: number, end: number) => {
+    if (foldedEditor.current?.select(start, end)) return;
     const ta = taRef.current;
     if (!ta) return;
     ta.focus();
-    ta.setSelectionRange(start, end);
+    ta.setSelectionRange(reading.toCaretOffset(start), reading.toCaretOffset(end));
+    reading.syncCaret(ta);
     scrollToLine(value.slice(0, start).split("\n").length);
   };
 
@@ -217,7 +251,7 @@ const CodeEditor = forwardRef<
       // select from the reported column to the end of the line so the problem area is visible
       selectRange(from, lineStart + lineText.length);
     },
-    focus: () => taRef.current?.focus(),
+    focus: focusEditor,
     openFind(withReplace = false) {
       setFr((f) => ({ ...f, withReplace: withReplace && !readOnly }));
       requestAnimationFrame(() => findRef.current?.select());
@@ -237,11 +271,13 @@ const CodeEditor = forwardRef<
       // advancing, and "next" never moves.
       next = (activeIdx + dir + matches.length) % matches.length;
     } else {
+      const start = reading.toSourceOffset(ta.selectionStart);
+      const end = reading.toSourceOffset(ta.selectionEnd);
       const i =
         dir === 1
-          ? matches.findIndex((m) => m.start >= ta.selectionEnd)
+          ? matches.findIndex((m) => m.start >= end)
           : (() => {
-              for (let k = matches.length - 1; k >= 0; k--) if (matches[k].end <= ta.selectionStart) return k;
+              for (let k = matches.length - 1; k >= 0; k--) if (matches[k].end <= start) return k;
               return -1;
             })();
       next = i >= 0 ? i : dir === 1 ? 0 : matches.length - 1; // wrap
@@ -252,10 +288,7 @@ const CodeEditor = forwardRef<
 
   /** Re-derive which hit the caret is on whenever the selection moves outside of `doFind`
    *  (a click, an arrow key) so "3 of 12" keeps describing where the caret actually is. */
-  const syncActiveFromCaret = () => {
-    const ta = taRef.current;
-    if (!ta) return;
-    const { selectionStart: s } = ta;
+  const syncActiveFromCaret = (s: number) => {
     // Exclusive end bound: a caret sitting right after a hit (e.g. having arrowed past it)
     // is not "on" it. `s === m.start` is kept alongside so a zero-width match (an empty
     // regex hit, where start === end) still counts as active for a caret placed on it.
@@ -265,7 +298,8 @@ const CodeEditor = forwardRef<
   const doReplace = () => {
     const ta = taRef.current;
     if (!ta || !matches.length || readOnly) return;
-    const { selectionStart: s, selectionEnd: e } = ta;
+    const s = reading.toSourceOffset(ta.selectionStart);
+    const e = reading.toSourceOffset(ta.selectionEnd);
     // replace only when the selection *is* a hit; otherwise this click just moves to one
     const hit = matches.find((m) => m.start === s && m.end === e);
     if (!hit) return doFind(1);
@@ -276,7 +310,8 @@ const CodeEditor = forwardRef<
       selectionEnd: caret,
     });
     requestAnimationFrame(() => {
-      ta.setSelectionRange(caret, caret);
+      const offset = value.slice(0, hit.start).replace(/\r\n/g, "\n").length + fr.r.replace(/\r\n/g, "\n").length;
+      ta.setSelectionRange(offset, offset);
       doFind(1);
     });
   };
@@ -301,22 +336,17 @@ const CodeEditor = forwardRef<
     });
   };
 
-  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (undoHistory.onKeyDown(e)) {
-      completion.close();
-      return;
-    }
-    if (completion.onKeyDown(e)) return;
+  const handleEditorShortcut = (e: React.KeyboardEvent<HTMLElement>) => {
     if ((e.ctrlKey || e.metaKey) && (e.key === "f" || e.key === "h")) {
       e.preventDefault();
       setFr((f) => ({ ...f, withReplace: e.key === "h" && !readOnly }));
       requestAnimationFrame(() => findRef.current?.focus());
-      return;
+      return true;
     }
     if (e.key === "F3") {
       e.preventDefault();
       doFind(e.shiftKey ? -1 : 1);
-      return;
+      return true;
     }
     if ((e.ctrlKey || e.metaKey) && (e.key === "Enter" || e.key === "s")) {
       e.preventDefault();
@@ -325,23 +355,27 @@ const CodeEditor = forwardRef<
       // the one being edited — and toasts a success for it
       e.stopPropagation();
       onCompile?.();
+      return true;
+    }
+    return false;
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (undoHistory.onKeyDown(e)) {
+      completion.close();
       return;
     }
+    if (completion.onKeyDown(e)) return;
+    if (handleEditorShortcut(e)) return;
     if (readOnly) return;
+    if (indentation.onKeyDown(e)) return;
     const ta = e.currentTarget;
-    if (e.key === "Tab") {
-      e.preventDefault();
-      insertAt("  ", ta.selectionStart, ta.selectionEnd, ta.selectionStart + 2);
-      return;
-    }
     if (e.key === "Enter") {
       e.preventDefault();
       const s = ta.selectionStart;
       const lineStart = value.lastIndexOf("\n", s - 1) + 1;
-      const line = value.slice(lineStart, s);
-      let indent = line.match(/^\s*/)?.[0] ?? "";
-      if (OPENS_BLOCK.test(line.trimEnd())) indent += "  ";
-      insertAt("\n" + indent, s, ta.selectionEnd, s + 1 + indent.length);
+      const newline = plsqlNewline(value.slice(lineStart, s));
+      insertAt(newline, s, ta.selectionEnd, s + newline.length);
     }
   };
 
@@ -349,7 +383,7 @@ const CodeEditor = forwardRef<
     fontFamily: "var(--font-mono)",
     fontSize: editor.fontSize,
     lineHeight: `${LINE_H}px`,
-    tabSize: 2,
+    tabSize: CODE_INDENT_WIDTH,
     padding: "10px 12px",
     whiteSpace: "pre",
     wordWrap: "normal",
@@ -357,7 +391,9 @@ const CodeEditor = forwardRef<
 
   return (
     <div className="h-full flex flex-col min-h-0 bg-panel2 font-mono text-[13px] overflow-hidden" style={editor.style}>
-      {editor.toolbar}
+      {editor.toolbar(<>{reading.controls}
+        {folding.active && <button type="button" className="hover:underline" onClick={folding.resume}>Expand all</button>}
+      </>)}
       {/* Find & replace strip. Always on screen, the way SQL Developer keeps its search
           visible, rather than a popover that only a keyboard shortcut could summon. */}
       <div className="shrink-0 flex flex-col gap-1 px-2 py-1.5 border-b border-bdrsoft bg-panel font-sans">
@@ -373,7 +409,7 @@ const CodeEditor = forwardRef<
                 doFind(e.shiftKey ? -1 : 1);
               }
               // the strip does not close, so Escape just hands typing back to the code
-              if (e.key === "Escape") taRef.current?.focus();
+              if (e.key === "Escape") focusEditor();
             }}
             placeholder="Find…"
             aria-label="Find text"
@@ -458,27 +494,31 @@ const CodeEditor = forwardRef<
       {/* gutter */}
       <div
         ref={gutterRef}
-        aria-hidden
+        hidden={folding.active}
         className="w-11 shrink-0 overflow-hidden text-right select-none border-r border-bdrsoft bg-panel"
-        style={{ ...sharedStyle, width: Math.max(44, String(lines.length).length * editor.fontSize * 0.65 + 16), padding: "10px 8px 10px 0" }}
+        style={{ ...sharedStyle, width: gutterWidth, padding: "10px 8px 10px 0" }}
       >
-        {lines.map((_, i) => (
-          <div key={i} className={editor.gutterClass(i + 1)}>
-            {i + 1}
-          </div>
-        ))}
+        {lines.map((_, i) => {
+          const range = folding.ranges.get(i);
+          return <div key={i} className={"sql-fold-gutter-row " + editor.gutterClass(i + 1)} data-sql-current-line={i + 1 === reading.line || undefined}>
+            <span aria-hidden>{i + 1}</span>
+            {range && <SqlFoldToggle range={range} collapsed={false} onToggle={folding.collapse} />}
+          </div>;
+        })}
       </div>
 
-      <div className="relative flex-1 min-w-0">
+      <div className="relative flex-1 min-w-0" inert={folding.active} style={folding.active ? { opacity: 0, pointerEvents: "none" } : undefined}>
         {/* highlight layer */}
-        <pre ref={preRef} aria-hidden className="absolute inset-0 overflow-hidden m-0 pointer-events-none text-ink" style={{ ...sharedStyle, color: 'var(--editor-fg, var(--ink))' }}>
+        {!folding.active && <pre ref={preRef} aria-hidden className="absolute inset-0 overflow-hidden m-0 pointer-events-none text-ink" style={{ ...sharedStyle, color: 'var(--editor-fg, var(--ink))' }}>
+          {reading.lineHighlight}
+          {folding.guides}
           {errorLine != null && errorLine >= 1 && (
             <div
               className="absolute left-0 right-0 bg-err/10 border-l-2 border-err"
               style={{ top: (errorLine - 1) * LINE_H + 10, height: LINE_H }}
             />
           )}
-          <code>
+          <code className="relative">
             {windowed ? (
               <>
                 {windowed.head}
@@ -490,7 +530,7 @@ const CodeEditor = forwardRef<
             )}
             {"\n"}
           </code>
-        </pre>
+        </pre>}
         {/* input layer */}
         <textarea
           ref={taRef}
@@ -498,19 +538,47 @@ const CodeEditor = forwardRef<
           readOnly={readOnly}
           {...completion.inputProps}
           onKeyDown={onKeyDown}
-          onSelect={() => { undoHistory.syncSelection(); syncActiveFromCaret(); }}
+          onKeyUp={e => reading.syncCaret(e.currentTarget)}
+          tabIndex={folding.active ? -1 : undefined}
+          onFocus={e => reading.syncCaret(e.currentTarget)}
+          onClick={e => { completion.inputProps.onClick(); reading.syncCaret(e.currentTarget); }}
+          onBlur={() => { completion.inputProps.onBlur(); indentation.onBlur(); }}
+          onSelect={e => {
+            reading.syncCaret(e.currentTarget);
+            undoHistory.syncSelection();
+            syncActiveFromCaret(reading.toSourceOffset(e.currentTarget.selectionStart));
+          }}
           onScroll={() => { syncScroll(); completion.close(); }}
           wrap="off"
           spellCheck={false}
           aria-label={ariaLabel ?? "Code editor"}
-          title="Code suggestions: Ctrl+Space"
+          title={readOnly ? undefined : `Code suggestions: Ctrl+Space. ${CODE_INDENT_HINT}`}
           className="absolute inset-0 w-full h-full resize-none bg-transparent text-transparent caret-[var(--accent)] outline-none overflow-y-auto overflow-x-hidden"
           style={sharedStyle}
         />
         {completion.popup}
         </div>
+      {folding.active && folding.initialFolds && <FoldedSqlEditor key={storageKey} value={value} readOnly={readOnly} ariaLabel={(ariaLabel ?? "Code editor") + " (folded)"}
+        initialFolds={folding.initialFolds} entry={folding.entry} focusOnMount={folding.focusOnMount}
+        onUnmount={folding.rememberViewport}
+        onFoldChange={folding.remember} control={foldedEditor}
+        classes={CLS} fontSize={editor.fontSize} lineHeight={LINE_H} paintMarks={paintFoldedMarks}
+        errorLine={errorLine} lineIssues={editor.lineIssues}
+        onEdit={(next, previous, selection) => {
+          undoHistory.syncRange(previous.from, previous.to);
+          undoHistory.recordChange(next, { discrete: true, selectionStart: selection.from, selectionEnd: selection.to });
+        }}
+        onSelection={({ anchor, head, sourceStart }) => {
+          const ta = taRef.current;
+          if (ta) ta.setSelectionRange(Math.min(anchor, head), Math.max(anchor, head), head < anchor ? "backward" : "forward");
+          reading.syncCaret();
+          undoHistory.syncRange(Math.min(anchor, head), Math.max(anchor, head));
+          syncActiveFromCaret(sourceStart);
+        }}
+        onUnfoldLast={folding.resume}
+        onKeyDown={event => { if (!undoHistory.onKeyDown(event)) handleEditorShortcut(event); }} />}
       </div>
-      <HorizontalScrollbar target={taRef} contentKey={value} />
+      {!folding.active && <HorizontalScrollbar target={taRef} contentKey={value} />}
       {editor.problems}
     </div>
   );

@@ -1,7 +1,12 @@
 import HorizontalScrollbar from "./HorizontalScrollbar";
 import { useCodeCompletion } from "./useCodeCompletion";
 import { useEditorUndo } from "./useEditorUndo";
+import { CODE_INDENT_HINT, CODE_INDENT_WIDTH, useEditorIndentation } from "./useEditorIndentation";
 import { useEditorTools } from "./EditorTools";
+import { useSqlReading } from "./useSqlReading";
+import { FoldedSqlEditor, SqlFoldToggle, useSqlFolding } from "./SqlFolding";
+import type { FoldedSqlControl, FoldedSqlPaint } from "./FoldedSqlEditor";
+import { worksheetFoldKey } from "../utils/sqlFoldPreferences";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Highlighter, Search } from "lucide-react";
 import { tokenize } from "../utils/sql";
@@ -27,6 +32,7 @@ export default function SqlEditor({
   onRun,
   onSelectionChange,
   historyKey,
+  fileName,
   find,
   onFindChange,
 }: {
@@ -36,24 +42,45 @@ export default function SqlEditor({
   onRun?: () => void;
   onSelectionChange?: (start: number, end: number) => void;
   historyKey?: string;
+  fileName?: string;
   find: WorksheetFindState;
   onFindChange: (next: WorksheetFindState) => void;
 }) {
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const foldedEditor = useRef<FoldedSqlControl>(null);
   const findRef = useRef<HTMLInputElement>(null);
   const findId = useId();
   const { query, color, marks } = find;
   const [navigation, setNavigation] = useState<{ matches: ReturnType<typeof worksheetMatches>; index: number }>();
 
-  const editor = useEditorTools(value, taRef, errorLine);
+  const focusEditor = () => {
+    if (foldedEditor.current) foldedEditor.current.focus();
+    else taRef.current?.focus();
+  };
+  const editor = useEditorTools(value, taRef, errorLine, offset => foldedEditor.current?.select(offset, offset) ?? false);
   const LINE_H = editor.lineHeight;
+  const storageKey = historyKey ? worksheetFoldKey(historyKey) : undefined;
+  const folding = useSqlFolding({ source: value, worksheet: true, storageKey, fileName, textarea: taRef, lineHeight: LINE_H });
   const preRef = useRef<HTMLPreElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
-  const undoHistory = useEditorUndo({ value, onChange, taRef, historyKey });
+  const undoHistory = useEditorUndo({ value, onChange, taRef, historyKey,
+    restoreSelection: (start, end) => foldedEditor.current?.restore(start, end) ?? false,
+  });
   const completion = useCodeCompletion(taRef, value, undoHistory.recordChange);
+  const indentation = useEditorIndentation(value, (next, meta) => {
+    undoHistory.syncSelection();
+    undoHistory.recordChange(next, meta);
+  });
+  const reading = useSqlReading({
+    value, worksheet: true, textarea: taRef, overlay: preRef, lineHeight: LINE_H,
+    syncScroll: () => syncScroll(),
+    navigateFolded: (start, end) => foldedEditor.current?.select(start, end) ?? false,
+    onNavigate: (start, end) => { undoHistory.syncSelection(); onSelectionChange?.(start, end); },
+  });
 
   const lines = useMemo(() => value.split("\n"), [value]);
+  const gutterWidth = Math.max(62, String(lines.length).length * editor.fontSize * 0.65 + 32);
   const lineOffsets = useMemo(() => {
     let offset = 0;
     return lines.map(line => {
@@ -100,6 +127,17 @@ export default function SqlEditor({
   const decorations = useMemo(() => worksheetDecorations(markedMatches, matches, activeIndex, startOffset, endOffset, viewportRanges),
     [markedMatches, matches, activeIndex, startOffset, endOffset, viewportRanges]);
 
+  const paintFoldedMarks = useCallback<FoldedSqlPaint>((from, to, visible) =>
+    worksheetDecorations(markedMatches, matches, activeIndex, from, to, visible).map(mark => {
+      const attributes: Record<string, string> = {};
+      if (mark.find) attributes["data-worksheet-find"] = mark.find;
+      if (mark.color) {
+        attributes["data-worksheet-mark"] = mark.color;
+        attributes.style = "--worksheet-mark-color:" + MARK_COLORS[mark.color];
+      }
+      return { start: mark.start, end: mark.end, attributes };
+    }), [markedMatches, matches, activeIndex]);
+
   useEffect(() => {
     const ta = taRef.current;
     if (!possibleDenseMarks || !ta) return;
@@ -123,33 +161,35 @@ export default function SqlEditor({
       offset += token.text.length;
       while (index < decorations.length && decorations[index].end <= start) index++;
       if (index === decorations.length || decorations[index].start >= offset) {
-        return <span key={i} className={CLS[token.cls]}>{token.text}</span>;
+        return <span key={i} className={CLS[token.cls]}>{reading.paint(token.text, start)}</span>;
       }
       const parts: ReactNode[] = [];
       let cursor = start;
       while (index < decorations.length && decorations[index].start < offset) {
         const { start: markStart, end: markEnd, color: markColor, find } = decorations[index];
         const end = Math.min(offset, markEnd);
-        if (cursor < markStart) parts.push(token.text.slice(cursor - start, markStart - start));
+        if (cursor < markStart) parts.push(reading.paint(token.text.slice(cursor - start, markStart - start), cursor));
         parts.push(
           <span key={cursor} data-worksheet-mark={markColor} data-worksheet-find={find}
             style={markColor ? { "--worksheet-mark-color": MARK_COLORS[markColor] } as CSSProperties : undefined}>
-            {token.text.slice(Math.max(cursor, markStart) - start, end - start)}
+            {reading.paint(value.slice(Math.max(cursor, markStart), end), Math.max(cursor, markStart))}
           </span>,
         );
         cursor = end;
         if (markEnd > offset) break;
         index++;
       }
-      if (cursor < offset) parts.push(token.text.slice(cursor - start));
+      if (cursor < offset) parts.push(reading.paint(token.text.slice(cursor - start), cursor));
       return <span key={i} className={CLS[token.cls]}>{parts}</span>;
     });
   };
 
   const syncScroll = () => {
     if (!taRef.current) return;
+    folding.syncGuides(taRef.current);
     if (preRef.current) {
       preRef.current.scrollTop = taRef.current.scrollTop;
+      preRef.current.style.setProperty("--sql-editor-scroll-left", taRef.current.scrollLeft + "px");
       preRef.current.scrollLeft = taRef.current.scrollLeft;
     }
     if (gutterRef.current) gutterRef.current.scrollTop = taRef.current.scrollTop;
@@ -170,10 +210,16 @@ export default function SqlEditor({
       : (activeIndex + direction + matches.length) % matches.length;
     const request = { matches, index };
     const { start } = matches[index];
+    if (foldedEditor.current?.select(start, start, false)) {
+      setNavigation(request);
+      return;
+    }
     pendingScroll.current = request;
     setNavigation(request);
     // Keep the Find control focused, but move the worksheet execution caret to the hit.
-    ta.setSelectionRange(start, start);
+    const caret = reading.toCaretOffset(start);
+    ta.setSelectionRange(caret, caret);
+    reading.syncCaret(ta);
     undoHistory.syncSelection();
     onSelectionChange?.(start, start);
     const line = value.slice(0, start).split("\n").length;
@@ -201,24 +247,14 @@ export default function SqlEditor({
       return;
     }
     if (completion.onKeyDown(e)) return;
-    if (e.key === "Tab") {
-      e.preventDefault();
-      const ta = e.currentTarget;
-      const { selectionStart: s, selectionEnd: en } = ta;
-      undoHistory.recordChange(value.slice(0, s) + "  " + value.slice(en), {
-        discrete: true,
-        selectionStart: s + 2,
-        selectionEnd: s + 2,
-      });
-      requestAnimationFrame(() => { ta.selectionStart = ta.selectionEnd = s + 2; });
-    }
+    indentation.onKeyDown(e);
   };
 
   const sharedStyle: CSSProperties = {
     fontFamily: "var(--font-mono)",
     fontSize: editor.fontSize,
     lineHeight: `${LINE_H}px`,
-    tabSize: 2,
+    tabSize: CODE_INDENT_WIDTH,
     padding: "10px 12px",
     whiteSpace: "pre",
     wordWrap: "normal",
@@ -244,14 +280,16 @@ export default function SqlEditor({
           navigateFind(e.shiftKey ? -1 : 1);
         }
       }}>
-      {editor.toolbar}
+      {editor.toolbar(<>{reading.controls}
+        {folding.active && <button type="button" className="hover:underline" onClick={folding.resume}>Expand all</button>}
+      </>)}
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-bdrsoft bg-panel px-3 py-1 font-sans text-[12px]" role="search" aria-label="Worksheet Find">
         <label htmlFor={findId} className="flex items-center gap-1 text-mute" title="Find (Ctrl+F or Cmd+F)">
           <Search size={13} aria-hidden /> Find
         </label>
         <input id={findId} ref={findRef} value={query} onChange={e => onFindChange({ ...find, query: e.target.value })}
           onKeyDown={e => {
-            if (e.key === "Escape") taRef.current?.focus();
+            if (e.key === "Escape") focusEditor();
             if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey) {
               e.preventDefault();
               navigateFind(e.shiftKey ? -1 : 1);
@@ -284,59 +322,96 @@ export default function SqlEditor({
       {/* gutter */}
       <div
         ref={gutterRef}
-        aria-hidden
+        hidden={folding.active}
         className="w-11 shrink-0 overflow-hidden text-right pr-2 select-none border-r border-bdrsoft bg-panel"
-        style={{ ...sharedStyle, width: Math.max(44, String(lines.length).length * editor.fontSize * 0.65 + 16), padding: "10px 8px 10px 0" }}
+        style={{ ...sharedStyle, width: gutterWidth, padding: "10px 8px 10px 0" }}
       >
-        {lines.map((_, i) => (
-          <div key={i} className={editor.gutterClass(i + 1)}>
-            {i + 1}
-          </div>
-        ))}
+        {lines.map((_, i) => {
+          const range = folding.ranges.get(i);
+          return <div key={i} className={"sql-fold-gutter-row " + editor.gutterClass(i + 1)} data-sql-current-line={i + 1 === reading.line || undefined}>
+            <span aria-hidden>{i + 1}</span>
+            {range && <SqlFoldToggle range={range} collapsed={false} onToggle={folding.collapse} />}
+          </div>;
+        })}
       </div>
 
-      <div className="relative flex-1 min-w-0">
+      <div className="relative flex-1 min-w-0" inert={folding.active} style={folding.active ? { opacity: 0, pointerEvents: "none" } : undefined}>
         {possibleDenseMarks && <span ref={measureRef} aria-hidden className="invisible absolute pointer-events-none"
           style={{ fontFamily: sharedStyle.fontFamily, fontSize: sharedStyle.fontSize }}>0000000000000000</span>}
         {/* highlight layer */}
-        <pre ref={preRef} aria-hidden className="absolute inset-0 overflow-hidden m-0 pointer-events-none text-ink" style={{ ...sharedStyle, color: 'var(--editor-fg, var(--ink))' }}>
+        {!folding.active && <pre ref={preRef} aria-hidden className="absolute inset-0 overflow-hidden m-0 pointer-events-none text-ink" style={{ ...sharedStyle, color: 'var(--editor-fg, var(--ink))' }}>
+          {reading.lineHighlight}
+          {folding.guides}
           {errorLine != null && (
             <div
               className="absolute left-0 right-0 bg-err/10 border-l-2 border-err"
               style={{ top: (errorLine - 1) * LINE_H + 10, height: LINE_H }}
             />
           )}
-          <code>
+          <code className="relative">
             {windowed?.head}
             {renderTokens()}
             {windowed?.tail}
             {"\n"}
           </code>
-        </pre>
+        </pre>}
         {/* input layer */}
         <textarea
           ref={taRef}
           value={value}
           {...completion.inputProps}
           onKeyDown={onKeyDown}
+          onKeyUp={e => reading.syncCaret(e.currentTarget)}
+          tabIndex={folding.active ? -1 : undefined}
+          onFocus={e => reading.syncCaret(e.currentTarget)}
+          onClick={e => { completion.inputProps.onClick(); reading.syncCaret(e.currentTarget); }}
+          onBlur={() => { completion.inputProps.onBlur(); indentation.onBlur(); }}
           onDoubleClick={e => {
             const { selectionStart, selectionEnd } = e.currentTarget;
-            const word = selectedWorksheetWord(value, selectionStart, selectionEnd);
+            const word = selectedWorksheetWord(value, reading.toSourceOffset(selectionStart), reading.toSourceOffset(selectionEnd));
             if (word) addMark(word, "word");
           }}
-          onSelect={e => { undoHistory.syncSelection(); onSelectionChange?.(e.currentTarget.selectionStart, e.currentTarget.selectionEnd); }}
+          onSelect={e => {
+            reading.syncCaret(e.currentTarget);
+            undoHistory.syncSelection();
+            const { selectionStart, selectionEnd } = e.currentTarget;
+            onSelectionChange?.(reading.toSourceOffset(selectionStart), reading.toSourceOffset(selectionEnd));
+          }}
           onScroll={() => { syncScroll(); completion.close(); }}
           wrap="off"
           spellCheck={false}
           aria-label="SQL editor"
-          title="Code suggestions: Ctrl+Space"
+          title={`Code suggestions: Ctrl+Space. ${CODE_INDENT_HINT}`}
           className="worksheet-sql-input absolute inset-0 w-full h-full resize-none bg-transparent text-transparent caret-[var(--accent)] outline-none"
           style={sharedStyle}
         />
         {completion.popup}
       </div>
+      {folding.active && folding.initialFolds && <FoldedSqlEditor key={storageKey} value={value} worksheet ariaLabel={"SQL editor (folded)"}
+        initialFolds={folding.initialFolds} entry={folding.entry} focusOnMount={folding.focusOnMount}
+        onUnmount={folding.rememberViewport}
+        onFoldChange={folding.remember} control={foldedEditor}
+        classes={CLS} fontSize={editor.fontSize} lineHeight={LINE_H} paintMarks={paintFoldedMarks}
+        errorLine={errorLine} lineIssues={editor.lineIssues}
+        onEdit={(next, previous, selection) => {
+          undoHistory.syncRange(previous.from, previous.to);
+          undoHistory.recordChange(next, { discrete: true, selectionStart: selection.from, selectionEnd: selection.to });
+        }}
+        onSelection={({ anchor, head, sourceStart, sourceEnd }) => {
+          const ta = taRef.current;
+          if (ta) ta.setSelectionRange(Math.min(anchor, head), Math.max(anchor, head), head < anchor ? "backward" : "forward");
+          reading.syncCaret();
+          undoHistory.syncRange(Math.min(anchor, head), Math.max(anchor, head));
+          onSelectionChange?.(sourceStart, sourceEnd);
+        }}
+        onDoubleClick={(start, end) => {
+          const word = selectedWorksheetWord(value, start, end);
+          if (word) addMark(word, "word");
+        }}
+        onUnfoldLast={folding.resume}
+        onKeyDown={event => { undoHistory.onKeyDown(event); }} />}
       </div>
-      <HorizontalScrollbar target={taRef} contentKey={value} />
+      {!folding.active && <HorizontalScrollbar target={taRef} contentKey={value} />}
       {editor.problems}
     </div>
   );

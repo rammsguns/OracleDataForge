@@ -21,6 +21,7 @@ import type {
 import { api, type ExplainResult, type SessionInfo, type RowChangeRequest, type RowChangeResult } from "../utils/api";
 import { ConnectionStatusRequests, isConnectionFailure } from "../utils/connectionStatus";
 import { discardEditsFor } from "../utils/editBuffers";
+import { forgetWorksheetFolds } from "../utils/sqlFoldPreferences";
 import { discardTableBuffer } from "../utils/tableBuffers";
 import { discardDataPreview } from "../utils/dataBrowserCache";
 import { destructiveCheck, formatSql, isReadOnlySql } from "../utils/sql";
@@ -127,7 +128,7 @@ interface Store {
 
   /** place generated or restored SQL into the active worksheet without executing it */
   insertSql: (sql: string) => void;
-  openSqlWorksheet: (sql: string, title: string, connectionId?: string) => void;
+  openSqlWorksheet: (sql: string, title: string, connectionId?: string, fileName?: string) => void;
 
   toasts: Toast[];
   toast: (kind: Toast["kind"], text: string) => void;
@@ -278,7 +279,8 @@ function loadWorksheets(): { tabs: Tab[]; sql: Record<string, string>; activeId:
           ids.has(item.id) || typeof item.title !== "string" || typeof item.sql !== "string") continue;
       ids.add(item.id);
       tabs.push({ id: item.id, kind: "worksheet", title: item.title, payload: typeof item.payload === "string" ? item.payload : undefined,
-        connectionId: typeof item.connectionId === "string" ? item.connectionId : undefined });
+        connectionId: typeof item.connectionId === "string" ? item.connectionId : undefined,
+        worksheetFileName: typeof item.worksheetFileName === "string" ? item.worksheetFileName : undefined });
       sql[item.id] = item.sql;
     }
     if (!tabs.length) return fallback;
@@ -334,7 +336,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     version: 1,
     activeId: activeTabId,
     tabs: tabs.filter((tab) => tab.kind === "worksheet").map((tab) => ({
-      id: tab.id, title: tab.title, payload: tab.payload, connectionId: tab.connectionId, sql: worksheetSql[tab.id] ?? "",
+      id: tab.id, title: tab.title, payload: tab.payload, connectionId: tab.connectionId,
+      worksheetFileName: tab.worksheetFileName, sql: worksheetSql[tab.id] ?? "",
     })),
   }), [activeTabId, tabs, worksheetSql]);
   const saveWorksheets = useCallback(() => {
@@ -556,6 +559,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const doCloseTab = useCallback((id: string) => {
     const closing = tabsRef.current.find((x) => x.id === id);
     if (closing?.kind === "data" && closing.payload) discardDataPreview(closing.payload);
+    if (closing?.kind === "worksheet") forgetWorksheetFolds(id);
     setWorksheetSql((previous) => {
       const next = { ...previous };
       delete next[id];
@@ -919,13 +923,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       });
   }, [toast, setConnStatus, reportConnectionError, captureConnectionStatus, setPlanFor]);
 
-  const openSqlWorksheet = useCallback((nextSql: string, title: string, targetConnectionId?: string) => {
+  const openSqlWorksheet = useCallback((nextSql: string, title: string, targetConnectionId?: string, fileName?: string) => {
     if (!["Administrator", "Developer", "Viewer"].includes(accessRole)) {
       throw new Error("Your role does not have access to worksheets.");
     }
     const id = `t${tabSeq++}`;
     setWorksheetSql((previous) => ({ ...previous, [id]: nextSql }));
-    setTabs((previous) => [...previous, { id, kind: "worksheet", title, connectionId: targetConnectionId ?? connectionSelection.current.connectionId }]);
+    setTabs((previous) => [...previous, { id, kind: "worksheet", title, connectionId: targetConnectionId ?? connectionSelection.current.connectionId, worksheetFileName: fileName }]);
     setActiveTabId(id);
   }, [accessRole]);
 

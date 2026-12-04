@@ -61,12 +61,14 @@ export function useEditorUndo({
   taRef,
   readOnly = false,
   historyKey,
+  restoreSelection,
 }: {
   value: string;
   onChange: (v: string) => void;
   taRef: RefObject<HTMLTextAreaElement | null>;
   readOnly?: boolean;
   historyKey?: string;
+  restoreSelection?: (start: number, end: number) => boolean;
 }) {
   const localBucketRef = useRef<UndoBucket | null>(null);
   let bucket: UndoBucket;
@@ -122,23 +124,30 @@ export function useEditorUndo({
     onChange(nextValue);
   };
 
+  const syncRange = (start: number, end: number) => {
+    const current = bucket.entries[bucket.index];
+    current.selectionStart = start;
+    current.selectionEnd = end;
+  };
+
   const syncSelection = () => {
     const ta = taRef.current;
     const cur = bucket.entries[bucket.index];
     if (ta && cur && cur.value === ta.value) {
-      cur.selectionStart = ta.selectionStart;
-      cur.selectionEnd = ta.selectionEnd;
+      syncRange(ta.selectionStart, ta.selectionEnd);
     }
   };
 
   const applySnapshot = (snap: UndoSnapshot) => {
+    const { value, selectionStart, selectionEnd } = snap;
     bucket.lastKind = "discrete";
-    onChange(snap.value);
+    onChange(value);
     requestAnimationFrame(() => {
+      if (restoreSelection?.(selectionStart, selectionEnd)) return;
       const ta = taRef.current;
       if (ta) {
         ta.focus();
-        ta.setSelectionRange(snap.selectionStart, snap.selectionEnd);
+        ta.setSelectionRange(selectionStart, selectionEnd);
       }
     });
   };
@@ -155,7 +164,7 @@ export function useEditorUndo({
     applySnapshot(bucket.entries[bucket.index]);
   };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>): boolean => {
     if (readOnly || !(e.ctrlKey || e.metaKey) || e.altKey) return false;
     const k = e.key.toLowerCase();
     if (k === "z" && !e.shiftKey) {
@@ -173,5 +182,5 @@ export function useEditorUndo({
     return false;
   };
 
-  return { recordChange, syncSelection, undo, redo, onKeyDown };
+  return { recordChange, syncSelection, syncRange, undo, redo, onKeyDown };
 }

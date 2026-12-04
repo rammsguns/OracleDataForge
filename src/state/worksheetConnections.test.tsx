@@ -34,7 +34,7 @@ test('worksheets inherit, independently select, restore and persist their connec
     assert.equal(studio.activeConnId, 'a');
     const firstFind: WorksheetFindState = { query: 'customer', color: 'Pink', marks: [{ text: 'customer', mode: 'word', color: 'Green' }] };
     await act(async () => studio.setWorksheetFind(firstFind));
-    await act(async () => studio.openSqlWorksheet('', 'Worksheet 2'));
+    await act(async () => studio.openSqlWorksheet('', 'Worksheet 2', undefined, 'worksheet.sql'));
     const second = studio.activeTabId;
     assert.equal(studio.activeConnId, 'a');
     assert.deepEqual(studio.worksheetFind, EMPTY_WORKSHEET_FIND);
@@ -60,6 +60,7 @@ test('worksheets inherit, independently select, restore and persist their connec
     await mount();
     assert.equal(studio.activeTabId, second);
     assert.equal(studio.activeConnId, 'b');
+    assert.equal(studio.tabs.find(tab => tab.id === second)?.worksheetFileName, 'worksheet.sql');
     assert.deepEqual(studio.worksheetFind, EMPTY_WORKSHEET_FIND);
     await act(async () => studio.setActiveTabId(first));
     assert.equal(studio.activeConnId, 'a');
@@ -97,7 +98,7 @@ test('query result font controls open above the bottom edge and fit within the v
     },
   });
   const studio = {
-    connections: [], sql: 'SELECT 1 FROM dual', worksheetMenuFontSize: 8,
+    connections: [], tabs: [], sql: 'SELECT 1 FROM dual', worksheetMenuFontSize: 8,
     worksheetFind: EMPTY_WORKSHEET_FIND, setWorksheetFind: () => {},
     result: { columns: ['VALUE'], rows: [[1]], statement: 'SELECT 1 FROM dual', durationMs: 1, rowsReturned: 1 },
   } as unknown as ReturnType<typeof useStudio>;
