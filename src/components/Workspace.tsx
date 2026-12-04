@@ -102,7 +102,7 @@ function ToolContent({ tab }: { tab: Tab }) {
     case "worksheet": return <SqlWorksheet />;
     case "data": return <DataBrowser table={tab.payload!} />;
     case "tabledesign": return <TableDesigner table={tab.payload!} tabId={tab.id} />;
-    case "run": return <RoutineRunner routine={tab.payload!} />;
+    case "run": return <RoutineRunner routine={tab.payload!} connectionId={tab.connectionId} />;
     case "erd": return <ErDiagram />;
     case "history": return <QueryHistory />;
     case "perf": return <PerformanceMonitor />;

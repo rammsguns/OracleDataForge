@@ -534,7 +534,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType, routineSou
               <Btn
                 variant="outline"
                 className="mx-2"
-                onClick={() => s.openTab("run", `${object} (Run)`, object)}
+                onClick={() => s.openTab("run", `${object} (Run)`, object, undefined, undefined, connId)}
                 title={`Run ${object} with parameter values`}
               >
                 <Play size={15} className="text-ok" /> Test
@@ -566,8 +566,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType, routineSou
               variant="toolbar"
               title="Load this source into a worksheet to edit and run it"
               onClick={() => {
-                s.setSql(text);
-                s.openTab("worksheet", "Worksheet 1");
+                s.openSqlWorksheet(text, `DDL: ${object}`, connId);
                 s.toast("info", `${effType ?? "Object"} ${object} loaded — edit and run it (code objects are auto-versioned)`);
               }}
             >

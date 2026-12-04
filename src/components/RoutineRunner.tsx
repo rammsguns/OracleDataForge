@@ -615,9 +615,9 @@ function LiveRoutineRunner({ connId, routine }: { connId: string; routine: strin
   );
 }
 
-export default function RoutineRunner({ routine }: { routine: string }) {
+export default function RoutineRunner({ routine, connectionId }: { routine: string; connectionId?: string }) {
   const s = useStudio();
-  const conn = s.connections.find((c) => c.id === s.activeConnId);
+  const conn = s.connections.find((c) => c.id === (connectionId ?? s.activeConnId));
   if (conn?.live) {
     return <LiveRoutineRunner key={`${conn.id}.${routine}`} connId={conn.id} routine={routine} />;
   }

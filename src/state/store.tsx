@@ -80,7 +80,7 @@ interface Store {
   worksheetSaveError: boolean;
   tabs: Tab[];
   activeTabId: string;
-  openTab: (kind: TabKind, title: string, payload?: string, routineSource?: Tab["routineSource"], objectType?: string, objectConnectionId?: string) => void;
+  openTab: (kind: TabKind, title: string, payload?: string, routineSource?: Tab["routineSource"], objectType?: string, targetConnectionId?: string) => void;
   closeTab: (id: string) => void;
   setActiveTabId: (id: string) => void;
   /** mark a tab as having unsaved changes (shows a dot; closing asks for confirmation) */
@@ -539,7 +539,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setToasts((t) => t.filter((x) => x.id !== id));
   }, []);
 
-  const openTab = useCallback((kind: TabKind, title: string, payload?: string, routineSource?: Tab["routineSource"], objectType?: string, objectConnectionId?: string) => {
+  const openTab = useCallback((kind: TabKind, title: string, payload?: string, routineSource?: Tab["routineSource"], objectType?: string, targetConnectionId?: string) => {
     const fullAccess = accessRole === "Administrator" || accessRole === "Developer";
     const viewerTabs: TabKind[] = ["worksheet", "data", "object", "history", "deps", "versions"];
     const allowed = kind === "ai" || kind === "text" || kind === "text-compare" || fullAccess || (accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
@@ -548,7 +548,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       return;
     }
     const activeConnection = connectionSelection.current.connectionId;
-    const connectionId = kind === "object" && objectType ? objectConnectionId ?? activeConnection : undefined;
+    const connectionId = kind === "run" || (kind === "object" && objectType) ? targetConnectionId ?? activeConnection : undefined;
     const existing = kind === "text" ? undefined : tabsRef.current.find(t =>
       t.kind === kind && t.payload === payload && (!objectType || objectTabType(t) === objectType) &&
       (!connectionId || (t.connectionId ?? activeConnection) === connectionId));

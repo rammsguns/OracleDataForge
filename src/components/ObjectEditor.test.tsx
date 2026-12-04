@@ -174,6 +174,8 @@ test('routine navigation reuses an editable local package tab and preserves exac
   assert.deepEqual(opened[0], ['object', 'APP.JOBS (PACKAGE)', 'JOBS', { member: 'RUN_JOB' }, 'PACKAGE', 'nav']);
   await navigate([]);
   assert.deepEqual(opened[1], ['object', 'JOBS (PACKAGE)', 'JOBS', { member: 'RUN_JOB' }, 'PACKAGE', 'nav']);
+  await act(async () => host.querySelector('button[title^="Run REPORT_DATA"]')!.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
+  assert.deepEqual(opened[2], ['run', 'REPORT_DATA (Run)', 'REPORT_DATA', undefined, undefined, 'nav']);
 });
 
 test('materialized view details show the last refresh separately from the last DDL change', async t => {
