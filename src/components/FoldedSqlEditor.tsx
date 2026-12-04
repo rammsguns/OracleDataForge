@@ -1,7 +1,7 @@
-import { Annotation, Compartment, EditorSelection, EditorState, Facet, Prec, countColumn, type ChangeSet } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, Facet, Prec, RangeSet, countColumn, type ChangeSet } from "@codemirror/state";
 import { defaultKeymap, indentMore, indentLess, temporarilySetTabFocusMode } from "@codemirror/commands";
 import { codeFolding, foldEffect, foldGutter, foldedRanges, foldKeymap, foldService, indentUnit } from "@codemirror/language";
-import { Decoration, EditorView, ViewPlugin, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
+import { Decoration, EditorView, GutterMarker, ViewPlugin, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumberMarkers, lineNumbers } from "@codemirror/view";
 import { useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEventHandler, type RefObject } from "react";
 import { tokenize } from "../utils/sql";
 import { sqlFoldRanges, sqlSourceLines, type SqlFoldRange } from "../utils/sqlFolding";
@@ -38,6 +38,8 @@ interface Props {
   fontSize: number;
   lineHeight: number;
   paintMarks: FoldedSqlPaint;
+  errorLine?: number | null;
+  lineIssues: ReadonlyMap<number, "error" | "warning">;
   onEdit: (value: string, previous: { from: number; to: number }, selection: { from: number; to: number }) => void;
   onSelection: (selection: Selection) => void;
   onDoubleClick?: (start: number, end: number) => void;
@@ -89,7 +91,23 @@ type SourceRange = { start: number; end: number };
 export type FoldedSqlPaint = (from: number, to: number, visible: SourceRange[]) =>
   (SourceRange & { attributes: Record<string, string> })[];
 
-const marks = Facet.define<{ source: string; paint: FoldedSqlPaint }>();
+const marks = Facet.define<{ source: string; paint: FoldedSqlPaint; errorLine?: number | null; lineIssues: Props["lineIssues"] }>();
+class IssueMarker extends GutterMarker {
+  constructor(readonly elementClass: string) { super(); }
+}
+const issueMarkers = { error: new IssueMarker("text-err font-bold"), warning: new IssueMarker("text-warn font-bold") };
+const markIssueNumbers = lineNumberMarkers.compute(["doc", marks], state => {
+  const issues = state.facet(marks)[0]?.lineIssues;
+  if (!issues?.size) return RangeSet.empty;
+  return RangeSet.of(Array.from(issues).flatMap(([line, severity]) => line >= 1 && line <= state.doc.lines
+    ? [issueMarkers[severity].range(state.doc.line(line).from)] : []), true);
+});
+const errorLineMark = Decoration.line({ attributes: { "data-sql-error-line": "" } });
+const paintErrorLine = EditorView.decorations.compute(["doc", marks], state => {
+  const line = state.facet(marks)[0]?.errorLine;
+  return line != null && line >= 1 && line <= state.doc.lines
+    ? Decoration.set([errorLineMark.range(state.doc.line(line).from)]) : Decoration.none;
+});
 const parentheses = Facet.define<ReturnType<typeof indexSqlReading>>();
 const paintParentheses = EditorView.decorations.compute([parentheses, "selection"], state => {
   const group = state.facet(parentheses)[0]?.groupAt(state.selection.main.head)?.group;
@@ -200,6 +218,10 @@ const editorTheme = EditorView.theme({
   ".cm-content": { padding: "10px 0", caretColor: "var(--accent)" },
   ".cm-line": { padding: "0 12px", position: "relative" },
   ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--accent-dim)" },
+  ".cm-line[data-sql-error-line]": {
+    backgroundColor: "color-mix(in srgb, var(--color-err) 10%, transparent)",
+    boxShadow: "inset 2px 0 var(--color-err)",
+  },
   ".cm-gutters": { backgroundColor: "var(--panel)", color: "var(--ink-mute)", borderColor: "var(--border-soft)" },
   ".cm-lineNumbers .cm-gutterElement": { minWidth: "40px", paddingRight: "4px" },
   ".cm-foldGutter .cm-gutterElement": { padding: "0 6px 0 2px" },
@@ -287,7 +309,9 @@ export default function FoldedSqlEditor(props: Props) {
         })),
         initial.worksheet ? [] : plsqlEnter,
         foldedKeys, protectFolds, highlightActiveLine(), highlightActiveLineGutter(),
-        markConfig.current.of(marks.of({ source: initial.value, paint: initial.paintMarks })), paintVisibleMarks,
+        markConfig.current.of(marks.of({ source: initial.value, paint: initial.paintMarks,
+          errorLine: initial.errorLine, lineIssues: initial.lineIssues })),
+        paintVisibleMarks, markIssueNumbers, paintErrorLine,
         parentheses.compute(["doc"], current => indexSqlReading(current.doc.toString(), !!initial.worksheet)),
         paintParentheses,
         foldService.of((current, lineStart) => {
@@ -402,9 +426,10 @@ export default function FoldedSqlEditor(props: Props) {
         changes: changedSpan(before, after), annotations: externalUpdate.of(true), filter: false,
       });
     }
-    view.dispatch({ effects: markConfig.current.reconfigure(marks.of({ source: props.value, paint: props.paintMarks })) });
+    view.dispatch({ effects: markConfig.current.reconfigure(marks.of({ source: props.value, paint: props.paintMarks,
+      errorLine: props.errorLine, lineIssues: props.lineIssues })) });
     reportSelection(view);
-  }, [props.value, props.paintMarks]);
+  }, [props.value, props.paintMarks, props.errorLine, props.lineIssues]);
 
   useLayoutEffect(() => {
     const view = editor.current;

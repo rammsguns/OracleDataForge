@@ -563,6 +563,7 @@ const CodeEditor = forwardRef<
         onUnmount={folding.rememberViewport}
         onFoldChange={folding.remember} control={foldedEditor}
         classes={CLS} fontSize={editor.fontSize} lineHeight={LINE_H} paintMarks={paintFoldedMarks}
+        errorLine={errorLine} lineIssues={editor.lineIssues}
         onEdit={(next, previous, selection) => {
           undoHistory.syncRange(previous.from, previous.to);
           undoHistory.recordChange(next, { discrete: true, selectionStart: selection.from, selectionEnd: selection.to });

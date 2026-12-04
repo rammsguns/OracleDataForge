@@ -39,9 +39,13 @@ export function useEditorTools(value: string, ref: RefObject<HTMLTextAreaElement
     ta.scrollTop = Math.max(0, (line - 1) * lineHeight - ta.clientHeight / 2);
     ta.dispatchEvent(new Event('scroll'));
   };
-  const lineIssues = new Map<number, string>();
-  for (const d of diagnostics) if (d.severity === 'error' || !lineIssues.has(d.line)) lineIssues.set(d.line, d.severity);
-  const gutterClass = (line: number) => errorLine === line || lineIssues.get(line) === 'error' ? 'text-err font-bold' : lineIssues.has(line) ? 'text-warn font-bold' : 'text-mute';
+  const lineIssues = useMemo(() => {
+    const issues = new Map<number, 'error' | 'warning'>();
+    for (const d of diagnostics) if (d.severity === 'error' || !issues.has(d.line)) issues.set(d.line, d.severity);
+    if (errorLine != null && errorLine > 0) issues.set(errorLine, 'error');
+    return issues;
+  }, [diagnostics, errorLine]);
+  const gutterClass = (line: number) => lineIssues.get(line) === 'error' ? 'text-err font-bold' : lineIssues.has(line) ? 'text-warn font-bold' : 'text-mute';
   const toolbar = (readingControls: ReactNode) => <div className="shrink-0 flex flex-wrap items-center gap-3 border-b border-bdrsoft bg-panel px-3 py-1 text-[12px] font-sans text-ink">
     <label className="flex items-center gap-1">Font size <select aria-label="Editor font size" className="bg-panel2 border border-bdr rounded px-1" value={settings.fontSize} onChange={e => update({ ...settings, fontSize: Number(e.target.value) })}>
       {Array.from({ length: 15 }, (_, i) => i + 10).map(n => <option key={n} value={n}>{n}px</option>)}
@@ -64,5 +68,5 @@ export function useEditorTools(value: string, ref: RefObject<HTMLTextAreaElement
       {!diagnostics.length && <p className="text-mute">{settings.diagnostics ? 'No local issues found.' : 'Enable Live checks to inspect this document.'}</p>}
     </div>}
   </div>;
-  return { toolbar, problems, gutterClass, fontSize: settings.fontSize, lineHeight, style: palettes[settings.palette] as CSSProperties };
+  return { toolbar, problems, gutterClass, lineIssues, fontSize: settings.fontSize, lineHeight, style: palettes[settings.palette] as CSSProperties };
 }

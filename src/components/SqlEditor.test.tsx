@@ -517,6 +517,29 @@ test("PL/SQL Find and Enter follow the caret while another block is folded", asy
 });
 
 for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]] as const) {
+  test(name + " keeps visible database errors and live diagnostics while folded", async t => {
+    const host = browser.document.createElement("div");
+    browser.document.body.append(host);
+    const root = createRoot(host as unknown as HTMLElement);
+    t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+    const source = "BEGIN\n  NULL;\nEND;\nSELECT * FROM dual WHERE dummy = NULL;\nSELECT 2 FROM dual;";
+    const render = (errorLine: number) => act(async () => root.render(<Editor value={source} errorLine={errorLine} onChange={() => {}} />));
+    await render(5);
+    const collapse = host.querySelector<InstanceType<typeof browser.HTMLButtonElement>>('[aria-label="Collapse BEGIN/END block, lines 1–3"]')!;
+    await act(async () => collapse.click());
+    const preview = host.querySelector('[aria-label="Folded code"]')!;
+    const gutterLine = (line: string) => [...preview.querySelectorAll(".cm-lineNumbers .cm-gutterElement")].find(item => item.textContent === line);
+    assert.ok(gutterLine("4")?.classList.contains("text-warn"));
+    assert.ok(gutterLine("5")?.classList.contains("text-err"));
+    assert.match(preview.querySelector("[data-sql-error-line]")?.textContent ?? "", /SELECT 2/);
+    await render(4);
+    assert.ok(gutterLine("4")?.classList.contains("text-err"));
+    assert.ok(!gutterLine("5")?.classList.contains("text-err"));
+    assert.match(preview.querySelector("[data-sql-error-line]")?.textContent ?? "", /dummy = NULL/);
+  });
+}
+
+for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]] as const) {
   test(name + " keeps completions and parenthesis highlighting in visible folded code", async t => {
     const host = browser.document.createElement("div");
     browser.document.body.append(host);
