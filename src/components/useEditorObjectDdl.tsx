@@ -4,7 +4,7 @@ import { schemaOf, useStudio } from "../state/store";
 import { useTabActive } from "../state/tabActivity";
 import { api } from "../utils/api";
 import { localRoutineOffset, objectReferenceAt, type ObjectReference } from "../utils/objectReference";
-import { ownedObjectPayload, parseOwnedObject } from "../utils/ownedObject";
+import { objectTabType, ownedObjectPayload, parseOwnedObject } from "../utils/ownedObject";
 import { ContextMenu } from "./ui";
 
 export type OpenObjectDdl = (reference: ObjectReference, action?: "ddl" | "routine" | "prefer-routine") => void;
@@ -33,9 +33,9 @@ export function useOpenObjectDdl(connectionId?: string, scopeOwner?: string, tra
       const samePackage = member && sourcePackage?.name === name && sourcePackage.owner === owner;
       const conn = connections.find(item => item.id === connectionId);
       const locallyOwned = activeConnId === connectionId && !!conn?.user && schemaOf(conn) === owner;
-      const bareTab = locallyOwned ? tabs?.find(tab => tab.kind === "object" && tab.payload === name) : undefined;
-      const bareType = bareTab?.objectType ?? bareTab?.title.slice(name.length).match(/^ \((.+)\)$/)?.[1].toUpperCase();
-      const matchingBareTab = bareType === type ? bareTab : undefined;
+      const matchingBareTab = locallyOwned
+        ? tabs?.find(tab => tab.kind === "object" && tab.payload === name && objectTabType(tab) === type)
+        : undefined;
       const matchingOwnedTab = tabs?.find(tab => {
         if (tab.kind !== "object" || !tab.payload) return false;
         const target = parseOwnedObject(tab.payload);
@@ -44,8 +44,9 @@ export function useOpenObjectDdl(connectionId?: string, scopeOwner?: string, tra
       const reveal = member ? { member } : undefined;
       const existing = (samePackage && sourcePackage?.payload) || matchingBareTab?.payload || matchingOwnedTab?.payload;
       const title = `${owner}.${name} (${type})`;
-      if (existing) openTab("object", title, existing, reveal);
-      else if (locallyOwned && !bareTab) openTab("object", `${name} (${type})`, name, reveal, type);
+      if (existing === name) openTab("object", title, existing, reveal, type);
+      else if (existing) openTab("object", title, existing, reveal);
+      else if (locallyOwned) openTab("object", `${name} (${type})`, name, reveal, type);
       else openTab("object", title, ownedObjectPayload({ connId: connectionId, owner, name, type }), reveal);
     } catch (error) {
       if (current()) toast("error", (error as Error).message);

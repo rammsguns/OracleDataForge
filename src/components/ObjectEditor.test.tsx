@@ -169,7 +169,7 @@ test('routine navigation reuses an editable local package tab and preserves exac
     await act(async () => editor.dispatchEvent(new browser.MouseEvent('click', { bubbles: true, ctrlKey: true })));
   };
   await navigate(studio.tabs);
-  assert.deepEqual(opened[0], ['object', 'APP.JOBS (PACKAGE)', 'JOBS', { member: 'RUN_JOB' }]);
+  assert.deepEqual(opened[0], ['object', 'APP.JOBS (PACKAGE)', 'JOBS', { member: 'RUN_JOB' }, 'PACKAGE']);
   await navigate([]);
   assert.deepEqual(opened[1], ['object', 'JOBS (PACKAGE)', 'JOBS', { member: 'RUN_JOB' }, 'PACKAGE']);
 });

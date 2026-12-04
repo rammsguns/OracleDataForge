@@ -31,7 +31,7 @@ async function setup(t: TestContext, reconnect?: (id: string) => Promise<void>) 
       activeConnId: "dev", connections: list, accessRole: "Viewer", schemaBump: 0, groupRefresh: { labels: [], seq: 0 },
       setActiveConnId: (id: string) => calls.push(`select:${id}`), disconnectConn: async () => { calls.push("disconnect"); },
       reconnectConn: async (id: string) => { calls.push(`connect:${id}`); await reconnect?.(id); },
-      openTab: (kind: string, title: string, payload: string) => calls.push(JSON.stringify({ kind, title, payload })),
+      openTab: (kind: string, title: string, payload: string, _routine?: unknown, objectType?: string) => calls.push(JSON.stringify({ kind, title, payload, objectType })),
       removeConnection: () => calls.push("remove"), openSqlWorksheet: (sql: string, title: string) => calls.push(JSON.stringify({ sql, title })),
       captureConnectionStatus: () => () => true,
     } as unknown as ReturnType<typeof useStudio>;
@@ -154,6 +154,7 @@ test("object filters default to Packages and distinguish categories sharing the 
     schemaName: "APP", tables: [{ name: "APP_TABLE", rowCount: 1 }], views: ["APP_VIEW"],
     extras: [
       { label: "Packages", kind: "package", items: ["APP_PACKAGE"] },
+      { label: "Indexes", kind: "index", items: ["APP_TABLE"] },
       { label: "Queues Tables", kind: "table", items: ["APP_QUEUE_TABLE"] },
       { label: "Materialized Views", kind: "view", items: ["APP_MVIEW"] },
     ],
@@ -180,7 +181,11 @@ test("object filters default to Packages and distinguish categories sharing the 
   const beforeDdl = calls.length;
   await act(async () => table.dispatchEvent(new browser.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true })));
   assert.equal(calls.length, beforeDdl + 1);
-  assert.deepEqual(JSON.parse(calls.at(-1)!), { kind: "object", title: "APP_TABLE", payload: "APP_TABLE" });
+  assert.deepEqual(JSON.parse(calls.at(-1)!), { kind: "object", title: "APP_TABLE", payload: "APP_TABLE", objectType: "TABLE" });
+  await select("Indexes");
+  const index = [...host.querySelectorAll("button")].find(button => button.title.startsWith("APP_TABLE —"))!;
+  await act(async () => index.dispatchEvent(new browser.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true })));
+  assert.deepEqual(JSON.parse(calls.at(-1)!), { kind: "object", title: "APP_TABLE (Index)", payload: "APP_TABLE", objectType: "INDEX" });
   await select("Views");
   assert.match(tree(), /APP_VIEW/);
   assert.doesNotMatch(tree(), /APP_MVIEW/);

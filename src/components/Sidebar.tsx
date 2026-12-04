@@ -36,6 +36,7 @@ import JobActionDialog from "./JobActionDialog";
 import DisableObjectDialog from "./DisableObjectDialog";
 import OtherUserSchema from "./OtherUserSchema";
 import { SchemaGroupHeader, SchemaObjectRow } from "./SchemaTree";
+import { ownedObjectPayload } from "../utils/ownedObject";
 
 interface SchemaGroup {
   label: string;
@@ -140,6 +141,16 @@ const SCHEMA_OBJECT_TYPES = [
 
 /** "package" → "Package", "dblink" → "DB Link" — used in editor tab titles. */
 const kindLabel = (kind: string) => KIND_LABEL[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
+const SOURCE_TYPE_BY_GROUP: Record<string, string> = {
+  "Materialized Views": "MATERIALIZED VIEW",
+  "Database Links": "DATABASE LINK",
+  "Public Database Links": "DATABASE LINK",
+  "XML Schemas": "XML SCHEMA",
+  "Analytic Views": "ANALYTIC VIEW",
+  "Property Graph": "PROPERTY GRAPH",
+  "RDF Semantic Graph": "RDF SEMANTIC GRAPH",
+  "Recycle Bin": "RECYCLE BIN",
+};
 
 /** `DROP <keyword> <name>` per object kind. Kinds missing here need a PL/SQL call
  *  (jobs, queues, XML schemas) or a name we don't have (a mview log is dropped by its
@@ -487,10 +498,15 @@ export default function Sidebar() {
     [s.connections, s.activeConnId, q, filteredGroups, hiddenConnIds, showHidden]
   );
 
-  // Object Editor tab — reused by kind+payload, so re-opening focuses the existing tab
-  const openObjectEditor = (name: string, kind: string) =>
-    s.openTab("object", kind === "table" || kind === "view" ? name : `${name} (${kindLabel(kind)})`, name, undefined,
-      kind === "table" || kind === "view" ? kind.toUpperCase() : undefined);
+  const openObjectEditor = (name: string, kind: string, group: string) => {
+    const type = SOURCE_TYPE_BY_GROUP[group] ?? kind.toUpperCase();
+    if (activeConn?.live && (group === "Public Synonyms" || group === "Public Database Links")) {
+      s.openTab("object", `PUBLIC.${name} (${type})`, ownedObjectPayload({ connId: activeConn.id, owner: "PUBLIC", name, type }));
+      return;
+    }
+    const title = type === "TABLE" || type === "VIEW" ? name : `${name} (${type === "MATERIALIZED VIEW" ? "Materialized View" : kindLabel(kind)})`;
+    s.openTab("object", title, name, undefined, type);
+  };
 
   // Live Table Designer (Oracle only) — visual column editor + DDL diff + apply
   const canDesignTable = !!activeConn?.live;
@@ -618,8 +634,8 @@ export default function Sidebar() {
       ...(canCompileGroup && COMPILABLE_KINDS.has(kind)
         ? [{ label: "Compile…", action: () => s.openTab("compile", `Compile: ${name}`, `object:${name}`) }]
         : []),
-      { label: "Edit…", action: () => (designable ? openTableDesigner(name) : openObjectEditor(name, kind)) },
-      { label: "Inspect DDL", action: () => openObjectEditor(name, kind) },
+      { label: "Edit…", action: () => (designable ? openTableDesigner(name) : openObjectEditor(name, kind, groupLabel)) },
+      { label: "Inspect DDL", action: () => openObjectEditor(name, kind, groupLabel) },
       ...(activeConn?.live && activeConn.status === "connected" && !activeConn.readOnly && fullAccess && kind === "package"
         ? [{ label: "Package Sync — Sync Spec…", action: () => setPackageSync({ connId: activeConn.id, name, groupLabel }) }]
         : []),
@@ -1184,7 +1200,7 @@ export default function Sidebar() {
                   return (
                     <SchemaObjectRow
                       key={name} name={name} kind={g.kind} disabledObject={disabled} invalid={bad} tracked={!!g.invalidSet} rowCount={rowCount}
-                      onOpenDdl={activeConn?.live && g.kind !== "database" ? () => openObjectEditor(name, g.kind) : undefined}
+                      onOpenDdl={activeConn?.live && g.kind !== "database" ? () => openObjectEditor(name, g.kind, g.label) : undefined}
                       title={
                         disabled
                           ? `${hint}\nDISABLED${bad ? " — INVALID" : ""}`
@@ -1214,7 +1230,7 @@ export default function Sidebar() {
                       onDoubleClick={() => {
                         if (g.kind === "table" && canDesignTable) openTableDesigner(name);
                         // every other kind opens its real DDL (DBMS_METADATA)
-                        else if (activeConn?.live) openObjectEditor(name, g.kind);
+                        else if (activeConn?.live) openObjectEditor(name, g.kind, g.label);
                       }}
                       onContextMenu={(e) => {
                         if (g.kind === "database") return;

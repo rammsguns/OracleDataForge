@@ -32,6 +32,17 @@ test('worksheets inherit, independently select, restore and persist their connec
     await mount();
     const first = studio.activeTabId;
     assert.equal(studio.activeConnId, 'a');
+    await act(async () => studio.openTab('object', 'ORDERS', 'ORDERS', undefined, 'TABLE'));
+    const table = studio.activeTabId;
+    await act(async () => studio.openTab('object', 'ORDERS (Index)', 'ORDERS', undefined, 'INDEX'));
+    const index = studio.activeTabId;
+    assert.notEqual(index, table);
+    assert.deepEqual(studio.tabs.filter(tab => tab.payload === 'ORDERS').map(tab => tab.objectType), ['TABLE', 'INDEX']);
+    await act(async () => studio.openTab('object', 'ORDERS (Table)', 'ORDERS', undefined, 'TABLE'));
+    assert.equal(studio.activeTabId, table);
+    await act(async () => studio.closeTab(table));
+    await act(async () => studio.closeTab(index));
+    await act(async () => studio.setActiveTabId(first));
     const firstFind: WorksheetFindState = { query: 'customer', color: 'Pink', marks: [{ text: 'customer', mode: 'word', color: 'Green' }] };
     await act(async () => studio.setWorksheetFind(firstFind));
     await act(async () => studio.openSqlWorksheet('', 'Worksheet 2', undefined, 'worksheet.sql'));

@@ -165,7 +165,7 @@ function useOpenSource() {
   const me = conn?.user.toUpperCase();
   return (owner: string, name: string, type: string) => {
     const label = type.charAt(0) + type.slice(1).toLowerCase();
-    if (owner === me && type !== "MATERIALIZED VIEW") s.openTab("object", type === "VIEW" ? name : `${name} (${label})`, name);
+    if (owner === me && type !== "MATERIALIZED VIEW") s.openTab("object", type === "VIEW" ? name : `${name} (${label})`, name, undefined, type);
     else ws(ddlScript(owner, name, type), `DDL: ${name}`);
   };
 }

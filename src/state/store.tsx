@@ -20,7 +20,8 @@ import type {
 } from "../types";
 import { api, type ExplainResult, type SessionInfo, type RowChangeRequest, type RowChangeResult } from "../utils/api";
 import { ConnectionStatusRequests, isConnectionFailure } from "../utils/connectionStatus";
-import { discardEditsFor } from "../utils/editBuffers";
+import { discardEditsFor, objectEditIdentity } from "../utils/editBuffers";
+import { objectTabType } from "../utils/ownedObject";
 import { forgetWorksheetFolds } from "../utils/sqlFoldPreferences";
 import { discardTableBuffer } from "../utils/tableBuffers";
 import { discardDataPreview } from "../utils/dataBrowserCache";
@@ -546,7 +547,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       toast("warning", accessRole === "Analyst" ? "Analyst access is limited to table data" : "Your role does not have access to this feature");
       return;
     }
-    const existing = kind === "text" ? undefined : tabsRef.current.find((t) => t.kind === kind && t.payload === payload);
+    const existing = kind === "text" ? undefined : tabsRef.current.find(t =>
+      t.kind === kind && t.payload === payload && (!objectType || objectTabType(t) === objectType));
     if (existing) {
       if (routineSource) setTabs(previous => previous.map(tab => tab.id === existing.id ? { ...tab, routineSource } : tab));
       setActiveTabId(existing.id);
@@ -597,7 +599,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           confirmLabel: "Discard & close",
           danger: true,
           onConfirm: () => {
-            if (t.kind === "object" && t.payload) discardEditsFor(t.payload);
+            if (t.kind === "object" && t.payload) discardEditsFor(objectEditIdentity(t.payload, t.objectType));
             if (t.kind === "tabledesign" && t.payload) discardTableBuffer(t.payload);
             doCloseTab(id);
           },

@@ -8,7 +8,7 @@ import { useStudio } from "../state/store";
 import { api, type ObjectSource, type PackagePeer } from "../utils/api";
 import CodeEditor, { type CodeEditorHandle } from "./CodeEditor";
 import { clearUndoHistory } from "./useEditorUndo";
-import { editKey, getEdits, setEdits } from "../utils/editBuffers";
+import { editKey, getEdits, objectEditIdentity, setEdits } from "../utils/editBuffers";
 import { hintForError } from "../utils/plsqlHints";
 import { Btn, Badge, Spinner, ToolbarSep, Modal } from "./ui";
 import PackageExport from "./PackageExport";
@@ -102,7 +102,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType, routineSou
     name: src.name, owner: owner ?? src.owner ?? conn?.user?.toUpperCase(), payload: s.tabs?.find(tab => tab.id === tabId)?.payload,
   } : undefined);
   const [fetchErr, setFetchErr] = useState<string | null>(null);
-  const memKey = editKey(connId, owner ? JSON.stringify([owner, objectType, object]) : object);
+  const memKey = editKey(connId, objectEditIdentity(object, objectType, owner));
   const [part, setPartState] = useState<"spec" | "body">(() => getEdits(memKey)?.part ?? "spec");
   const [spec, setSpec] = useState("");
   const [body, setBody] = useState("");

@@ -13,6 +13,8 @@ export interface EditBuffers {
 const buffers = new Map<string, EditBuffers>();
 
 export const editKey = (connId: string, object: string) => `${connId}.${object}`;
+export const objectEditIdentity = (name: string, type?: string, owner?: string) =>
+  type || owner ? JSON.stringify([owner ?? null, type ?? null, name]) : name;
 
 export function getEdits(key: string): EditBuffers | undefined {
   return buffers.get(key);
