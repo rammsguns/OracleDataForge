@@ -1,11 +1,14 @@
 import { parseOwnedObject } from "../utils/ownedObject";
+import { useOpenObjectDdl } from "./useEditorObjectDdl";
+import { packageRoutineOffset } from "../utils/objectReference";
+import type { Tab } from "../types";
 import { useEffect, useRef, useState } from "react";
 import { Bot, CheckCircle2, CircleAlert, Copy, Download, FileCode2, FileSymlink, GitCompareArrows, Hammer, Info, Lightbulb, Loader2, Package, PenLine, Play, RefreshCw, Search } from "lucide-react";
 import { useStudio } from "../state/store";
 import { api, type ObjectSource, type PackagePeer } from "../utils/api";
 import CodeEditor, { type CodeEditorHandle } from "./CodeEditor";
 import { clearUndoHistory } from "./useEditorUndo";
-import { editKey, getEdits, setEdits } from "../utils/editBuffers";
+import { editKey, getEdits, objectEditIdentity, setEdits } from "../utils/editBuffers";
 import { hintForError } from "../utils/plsqlHints";
 import { Btn, Badge, Spinner, ToolbarSep, Modal } from "./ui";
 import PackageExport from "./PackageExport";
@@ -89,13 +92,17 @@ function ErrorHint({ text }: { text: string }) {
 
 /** In-place PL/SQL editor for live connections: edit, compile (spec/body/all) and
  *  navigate user_errors by clicking them. Non-Oracle / read-only cases fall back to a viewer. */
-function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId: string; object: string; tabId: string; owner?: string; objectType?: string }) {
+function LiveObjectEditor({ connId, object, tabId, owner, objectType, routineSource }: { connId: string; object: string; tabId: string; owner?: string; objectType?: string; routineSource?: Tab["routineSource"] }) {
   const s = useStudio();
   const { setTabDirty } = s;
   const conn = s.connections.find((c) => c.id === connId);
   const [src, setSrc] = useState<ObjectSource | null>(null);
+  const { toast } = s;
+  const openObjectDdl = useOpenObjectDdl(s.activeTabId === tabId ? connId : undefined, owner ?? src?.owner, undefined, src?.type === "PACKAGE" ? {
+    name: src.name, owner: owner ?? src.owner ?? conn?.user?.toUpperCase(), payload: s.tabs?.find(tab => tab.id === tabId)?.payload,
+  } : undefined);
   const [fetchErr, setFetchErr] = useState<string | null>(null);
-  const memKey = editKey(connId, owner ? JSON.stringify([owner, objectType, object]) : object);
+  const memKey = editKey(connId, objectEditIdentity(object, objectType, owner));
   const [part, setPartState] = useState<"spec" | "body">(() => getEdits(memKey)?.part ?? "spec");
   const [spec, setSpec] = useState("");
   const [body, setBody] = useState("");
@@ -134,6 +141,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   /** index of the error row whose hint is expanded (two errors can share a line) */
   const [hintIdx, setHintIdx] = useState<number | null>(null);
   const editorRef = useRef<CodeEditorHandle>(null);
+  const revealedRoutine = useRef<Tab["routineSource"]>(undefined);
 
   useEffect(() => {
     mounted.current = true;
@@ -287,6 +295,22 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
   const historyOwner = owner ?? src?.owner;
   const canMatchHistory = !historyOwner || historyOwner === conn?.user || historyOwner === conn?.user?.toUpperCase();
   const text = showingBody ? body : spec;
+  useEffect(() => {
+    if (!routineSource || !loaded || revealedRoutine.current === routineSource) return;
+    const { member } = routineSource;
+    const bodyOffset = hasBody ? packageRoutineOffset(body, member) : undefined;
+    const specOffset = bodyOffset === undefined ? packageRoutineOffset(spec, member) : undefined;
+    const target = bodyOffset ?? specOffset;
+    if (target !== undefined && showingBody !== (bodyOffset !== undefined)) {
+      setPartState(bodyOffset === undefined ? "spec" : "body");
+      setActiveErr(null);
+      setHintIdx(null);
+      return;
+    }
+    revealedRoutine.current = routineSource;
+    if (target !== undefined) editorRef.current?.goToOffset(target);
+    if (bodyOffset === undefined) toast("info", `Implementation of ${member} is unavailable in the visible package body.`);
+  }, [routineSource, loaded, hasBody, body, spec, showingBody, toast]);
   const aiObjectName = [owner ?? src?.owner ?? conn?.user, object].filter(Boolean).map(name => `"${name!.replace(/"/g, '""')}"`).join('.');
   const aiSource = hasParts ? ['Specification (editor snapshot):', spec, 'Body (editor snapshot):', body].join('\n\n') : text;
   const askAi = useAiContext('object-editor', () => ({ connectionId: connId, objectName: aiObjectName,
@@ -510,7 +534,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
               <Btn
                 variant="outline"
                 className="mx-2"
-                onClick={() => s.openTab("run", `${object} (Run)`, object)}
+                onClick={() => s.openTab("run", `${object} (Run)`, object, undefined, undefined, connId)}
                 title={`Run ${object} with parameter values`}
               >
                 <Play size={15} className="text-ok" /> Test
@@ -542,8 +566,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
               variant="toolbar"
               title="Load this source into a worksheet to edit and run it"
               onClick={() => {
-                s.setSql(text);
-                s.openTab("worksheet", "Worksheet 1");
+                s.openSqlWorksheet(text, `DDL: ${object}`, connId);
                 s.toast("info", `${effType ?? "Object"} ${object} loaded — edit and run it (code objects are auto-versioned)`);
               }}
             >
@@ -610,6 +633,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
             ref={editorRef}
             value={text}
             onChange={onEdit}
+            onOpenObjectDdl={openObjectDdl}
             readOnly={!editable || refreshing || syncSpecOpen}
             errorLine={activeErr && activeErr.part === (showingBody ? "body" : "spec") ? activeErr.line : null}
             onCompile={editable ? () => compile([showingBody ? "body" : "spec"]) : undefined}
@@ -780,12 +804,14 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType }: { connId
 
 /** Every connection is live, so the source always comes from the data dictionary.
  *  The old mock branch (sample tables + canned DDL) was unreachable and is gone. */
-export default function ObjectEditor({ object, tabId }: { object: string; tabId: string }) {
+export default function ObjectEditor({ object, tabId, connectionId, objectType, routineSource }: {
+  object: string; tabId: string; connectionId?: string; objectType?: string; routineSource?: Tab["routineSource"];
+}) {
   const s = useStudio();
   const owned = parseOwnedObject(object);
-  const conn = s.connections.find((c) => c.id === (owned?.connId ?? s.activeConnId));
-  if (conn?.live && owned) return <LiveObjectEditor key={object} connId={conn.id} object={owned.name} owner={owned.owner} objectType={owned.type} tabId={tabId} />;
-  if (conn?.live) return <LiveObjectEditor key={`${conn.id}.${object}`} connId={conn.id} object={object} tabId={tabId} />;
+  const conn = s.connections.find((c) => c.id === (owned?.connId ?? connectionId ?? s.activeConnId));
+  if (conn?.live && owned) return <LiveObjectEditor key={object} connId={conn.id} object={owned.name} owner={owned.owner} objectType={owned.type} tabId={tabId} routineSource={routineSource} />;
+  if (conn?.live) return <LiveObjectEditor key={`${conn.id}.${object}`} connId={conn.id} object={object} objectType={objectType} tabId={tabId} routineSource={routineSource} />;
   return (
     <div className="h-full grid place-items-center p-6 text-center text-[12.5px] text-mute">
       <p>

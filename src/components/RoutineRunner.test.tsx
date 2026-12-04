@@ -59,10 +59,11 @@ test("routine search combines type and signature terms, retains selection and ex
 
 test("switching test members preserves typed inputs, and Ctrl+Enter runs only the selected routine", async t => {
   const { host, root, change } = setup(t);
-  t.mock.method(api, "routine", async () => ({ name: "ORDERS_PKG", type: "PACKAGE", members } as RoutineMeta));
+  const metadata = t.mock.method(api, "routine", async (_id: string, _name: string) => ({ name: "ORDERS_PKG", type: "PACKAGE", members } as RoutineMeta));
   const run = t.mock.method(api, "routineRun", async () => ({ ok: true, member: "GET_TOTAL", source: "form", durationMs: 1, returnValue: 12, outParams: [], cursors: [], dbmsOutput: [], error: null, block: "BEGIN NULL; END;" } as Awaited<ReturnType<typeof api.routineRun>>));
-  const state = { activeConnId: "routine-test", connections: [{ id: "routine-test", name: "DEV", live: true, readOnly: false }], toast: () => {}, askConfirm: () => {} } as unknown as ReturnType<typeof useStudio>;
-  await act(async () => root.render(<StudioSnapshot value={state}><RoutineRunner routine="ORDERS_PKG" /></StudioSnapshot>));
+  const state = { activeConnId: "other", connections: [{ id: "routine-test", name: "DEV", live: true, readOnly: false }, { id: "other", name: "Other", live: true }], toast: () => {}, askConfirm: () => {} } as unknown as ReturnType<typeof useStudio>;
+  await act(async () => root.render(<StudioSnapshot value={state}><RoutineRunner routine="ORDERS_PKG" connectionId="routine-test" /></StudioSnapshot>));
+  assert.deepEqual(metadata.mock.calls[0].arguments, ["routine-test", "ORDERS_PKG"]);
   await change("Value for P_CUSTOMER", "42");
   const selectMember = async (name: string) => act(async () => [...host.querySelectorAll('.routine-member-list > button')].find(b => b.textContent?.includes(name))!.dispatchEvent(new browser.MouseEvent("click", { bubbles: true })));
   await selectMember("CLOSE_ORDER");
@@ -76,6 +77,7 @@ test("switching test members preserves typed inputs, and Ctrl+Enter runs only th
   await act(async () => host.querySelector('[aria-label="Value for P_CUSTOMER"]')!.dispatchEvent(new browser.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true })));
   assert.equal(run.mock.callCount(), 1);
   assert.equal(worksheetShortcuts, 0);
+  assert.equal(run.mock.calls[0].arguments[0], "routine-test");
   assert.equal(run.mock.calls[0].arguments[1]!.overload, "1");
   assert.deepEqual(run.mock.calls[0].arguments[1]!.args, [{ name: "P_CUSTOMER", value: "42" }]);
   assert.match(host.textContent!, /EXECUTED/);

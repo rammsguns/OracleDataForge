@@ -1081,6 +1081,10 @@ export const api = {
     request<{ peers: PackagePeer[] }>(`/api/connections/${id}/package-presence`, presence),
   packageQuery: (id: string, sql: string, name: string, type: string, expected: string | null) =>
     request<LiveQueryResult & { packageSource?: string | null }>(`/api/connections/${id}/query`, { sql, confirm: true, packageGuard: { name, type, expected } }),
+  resolveObject: (id: string, parts: string[], scopeOwner?: string, transactionId?: string, options?: { routine?: true; scopePackage?: string; objectType?: string }) =>
+    request<{ owner: string; name: string; type: string; member?: string } | null>(`/api/connections/${id}/resolve-object`, {
+      parts, scopeOwner, transactionId, ...options,
+    }),
   source: (id: string, name: string, type?: string, owner?: string) =>
     request<ObjectSource>(
       `/api/connections/${id}/source?name=${encodeURIComponent(name)}${type ? `&type=${encodeURIComponent(type)}` : ""}${owner ? `&owner=${encodeURIComponent(owner)}` : ""}`

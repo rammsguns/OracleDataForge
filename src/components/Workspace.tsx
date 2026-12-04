@@ -102,7 +102,7 @@ function ToolContent({ tab }: { tab: Tab }) {
     case "worksheet": return <SqlWorksheet />;
     case "data": return <DataBrowser table={tab.payload!} />;
     case "tabledesign": return <TableDesigner table={tab.payload!} tabId={tab.id} />;
-    case "run": return <RoutineRunner routine={tab.payload!} />;
+    case "run": return <RoutineRunner routine={tab.payload!} connectionId={tab.connectionId} />;
     case "erd": return <ErDiagram />;
     case "history": return <QueryHistory />;
     case "perf": return <PerformanceMonitor />;
@@ -194,7 +194,7 @@ export default function Workspace() {
             open tab; closing the tab removes its editor from memory. */}
         {canView("object") && s.tabs.filter((tab) => tab.kind === "object").map((tab) => (
           <div key={tab.id} className="h-full min-h-0" hidden={tab.id !== active.id}>
-            <AiToolPanel tab={tab}><ObjectEditor object={tab.payload!} tabId={tab.id} /></AiToolPanel>
+            <AiToolPanel tab={tab}><ObjectEditor object={tab.payload!} tabId={tab.id} connectionId={tab.connectionId} objectType={tab.objectType} routineSource={tab.routineSource} /></AiToolPanel>
           </div>
         ))}
         {/* AI discussions survive navigation for every document/tool. Document views
@@ -203,9 +203,9 @@ export default function Workspace() {
         {s.tabs.filter(tab => TOOL_KINDS.has(tab.kind) && canView(tab.kind)).map(tab => {
           const content = !DOCUMENT_VIEWS.has(tab.kind) || tab.id === active.id ? <ToolContent tab={tab} /> : null;
           return (
-          <RetainedTool key={`${JSON.stringify(s.session)}:${s.accessRole}:${tab.id}`} active={tab.id === active.id} connectionScoped={!["compare", "migration", "dbamanager", "history", "admin", "repository"].includes(tab.kind)}>
+          <RetainedTool key={`${JSON.stringify(s.session)}:${s.accessRole}:${tab.id}`} active={tab.id === active.id} connectionId={tab.connectionId} connectionScoped={!["compare", "migration", "dbamanager", "history", "admin", "repository"].includes(tab.kind)}>
             {tab.kind === "ai" ? <ToolContent tab={tab} /> : <AiToolPanel tab={tab}>{CONNECTION_TOOLS.has(tab.kind)
-              ? <ToolConnectionGate title={tab.title}>{content}</ToolConnectionGate>
+              ? <ToolConnectionGate title={tab.title} connectionId={tab.connectionId}>{content}</ToolConnectionGate>
               : content}</AiToolPanel>}
           </RetainedTool>
         ); })}

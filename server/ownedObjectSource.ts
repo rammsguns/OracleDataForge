@@ -7,6 +7,96 @@ interface ObjectSource {
 }
 
 type Row = Record<string, unknown>;
+
+async function findReferenceObject(conn: oracledb.Connection, explicitOwner: string, explicitName: string,
+  localName = "", scopeOwner = "", memberRef = false, callable = "", objectType = "") {
+  const result = await conn.execute<Row>(
+    `SELECT owner, object_name, object_type FROM all_objects
+      WHERE subobject_name IS NULL
+        AND object_type NOT IN ('PACKAGE BODY', 'TYPE BODY')
+        AND (:object_type IS NULL OR object_type = :object_type)
+        AND (:object_type IS NOT NULL OR object_type IN
+          ('TABLE', 'VIEW', 'MATERIALIZED VIEW', 'SEQUENCE', 'SYNONYM', 'PROCEDURE', 'FUNCTION', 'PACKAGE', 'TYPE'))
+        AND (:callable IS NULL OR object_type = 'SYNONYM'
+          OR (:callable = 'routine' AND object_type IN ('FUNCTION', 'PROCEDURE'))
+          OR (:callable = 'package' AND object_type = 'PACKAGE'))
+        AND ((owner = :explicit_owner AND object_name = :explicit_name)
+          OR (object_name = :local_name
+            AND (owner = COALESCE(:scope_owner, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))
+              OR (owner = 'PUBLIC' AND object_type = 'SYNONYM'))
+            AND (:member_ref = 0 OR object_type IN
+              ('TABLE', 'VIEW', 'MATERIALIZED VIEW', 'PACKAGE', 'TYPE', 'SEQUENCE', 'SYNONYM'))))
+      ORDER BY CASE WHEN owner = :explicit_owner AND object_name = :explicit_name THEN 0
+                    WHEN owner = 'PUBLIC' THEN 2 ELSE 1 END,
+               CASE WHEN object_type IN ('MATERIALIZED VIEW', 'VIEW', 'PACKAGE', 'TYPE', 'FUNCTION', 'PROCEDURE', 'SEQUENCE', 'SYNONYM') THEN 0
+                    WHEN object_type = 'TABLE' THEN 1 ELSE 2 END, object_type
+      FETCH FIRST 1 ROWS ONLY`,
+    { explicit_owner: explicitOwner, explicit_name: explicitName, local_name: localName,
+      scope_owner: scopeOwner, member_ref: memberRef ? 1 : 0, callable, object_type: objectType },
+    { outFormat: oracledb.OUT_FORMAT_OBJECT },
+  );
+  const object = result.rows?.[0];
+  return object ? { owner: String(object.OWNER), name: String(object.OBJECT_NAME), type: String(object.OBJECT_TYPE) } : null;
+}
+
+type ReferenceObject = NonNullable<Awaited<ReturnType<typeof findReferenceObject>>>;
+
+async function followSynonyms(conn: oracledb.Connection, original: ReferenceObject | null, callable = "") {
+  let object = original;
+  const visited = new Set<string>();
+  while (object?.type === "SYNONYM" && visited.size < 16) {
+    const key = JSON.stringify([object.owner, object.name]);
+    if (visited.has(key)) return original;
+    visited.add(key);
+    const result = await conn.execute<Row>(
+      `SELECT table_owner, table_name FROM all_synonyms
+        WHERE owner = :owner AND synonym_name = :name AND db_link IS NULL`,
+      { owner: object.owner, name: object.name },
+      { outFormat: oracledb.OUT_FORMAT_OBJECT },
+    );
+    const target = result.rows?.[0];
+    if (!target?.TABLE_OWNER || !target.TABLE_NAME) return original;
+    object = await findReferenceObject(conn, String(target.TABLE_OWNER), String(target.TABLE_NAME), "", "", false, callable);
+  }
+  return object?.type === "SYNONYM" ? original : object ?? original;
+}
+
+/** Resolve in the SQL namespace and follow visible local synonym targets. */
+export async function resolveObjectReference(conn: oracledb.Connection, parts: string[], scopeOwner = "", objectType = "") {
+  const [first, second, member] = parts;
+  const object = await findReferenceObject(conn, second ? first : "", second ?? "", member || second && objectType ? "" : first, scopeOwner,
+    !!second && !objectType, "", objectType);
+  return objectType ? object : followSynonyms(conn, object);
+}
+
+export async function resolveRoutineReference(conn: oracledb.Connection, parts: string[], scopeOwner = "", scopePackage = "") {
+  const [first, second, third] = parts;
+  const inPackage = async (owner: string, name: string, local: string, member: string) => {
+    const original = await findReferenceObject(conn, owner, name, local, scopeOwner, false, "package");
+    const pkg = await followSynonyms(conn, original, "package");
+    if (pkg?.type !== "PACKAGE") return null;
+    const result = await conn.execute<Row>(
+      `SELECT 1 FROM all_procedures WHERE owner = :owner AND object_name = :name
+        AND object_type = 'PACKAGE' AND procedure_name = :member FETCH FIRST 1 ROWS ONLY`,
+      { owner: pkg.owner, name: pkg.name, member },
+    );
+    return result.rows?.length ? { ...pkg, member } : null;
+  };
+
+  if (third) return inPackage(first, second, "", third);
+  if (!second && scopePackage) {
+    const member = await inPackage(scopeOwner, scopeOwner ? scopePackage : "", scopeOwner ? "" : scopePackage, first);
+    if (member) return member;
+  }
+  if (second) {
+    const member = await inPackage("", "", first, second);
+    if (member) return member;
+  }
+  const standalone = await findReferenceObject(conn, second ? first : "", second ?? "", second ? "" : first, scopeOwner, false, "routine");
+  const object = await followSynonyms(conn, standalone, "routine");
+  return object && (object.type === "FUNCTION" || object.type === "PROCEDURE") ? object : null;
+}
+
 const metadataTypes: Record<string, string> = {
   "DATABASE LINK": "DB_LINK", JOB: "PROCOBJ", PROGRAM: "PROCOBJ", SCHEDULE: "PROCOBJ", "JOB CLASS": "PROCOBJ", QUEUE: "AQ_QUEUE",
   PACKAGE: "PACKAGE_SPEC", TYPE: "TYPE_SPEC",

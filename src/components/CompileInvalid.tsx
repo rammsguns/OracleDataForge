@@ -203,7 +203,7 @@ export default function CompileInvalid({ payload }: { payload: string }) {
                   : r.error ?? "",
               attempts: r.attempts,
             }))}
-            onOpen={(name, group) => s.openTab("object", `${name} (${EDITOR_KINDS[group] ?? "Object"})`, name)}
+            onOpen={(name, group) => s.openTab("object", `${name} (${EDITOR_KINDS[group] ?? "Object"})`, name, undefined, EDITOR_KINDS[group]?.toUpperCase())}
           />
         )}
 

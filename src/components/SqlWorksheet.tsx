@@ -18,6 +18,7 @@ import {
 import { useStudio } from "../state/store";
 import { useAiContext } from "../state/aiContext";
 import SqlEditor from "./SqlEditor";
+import { useOpenObjectDdl } from "./useEditorObjectDdl";
 import FontSizeControl from "./FontSizeControl";
 import AssistPanel from "./AssistPanel";
 import ResultsGrid from "./ResultsGrid";
@@ -38,6 +39,8 @@ export default function SqlWorksheet() {
   const [reconnecting, setReconnecting] = useState(false);
   const reconnectingRef = useRef(false);
   const activeConnection = s.connections.find((c) => c.id === s.activeConnId);
+  const openObjectDdl = useOpenObjectDdl(activeConnection?.live ? activeConnection.id : undefined, undefined,
+    activeConnection ? s.getTransactionId(activeConnection.id) : undefined);
   const recentIds = s.recentConnectionIds ?? [];
   const connectionRank = (id: string) => {
     if (id === s.activeConnId) return -1;
@@ -197,7 +200,7 @@ export default function SqlWorksheet() {
       <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden">
         <div hidden={expanded} style={{ height: `${editorPct}%` }} className="min-h-24 min-w-0 shrink-0 overflow-hidden">
           <SqlEditor value={s.sql} onChange={s.setSql} find={s.worksheetFind} onFindChange={s.setWorksheetFind} errorLine={errorLine} onSelectionChange={(start, end) => { s.setSqlSelection(start, end); setSelection({start, end, source: s.sql}); }} onRun={runSql} historyKey={s.activeTabId}
-            fileName={s.tabs.find(tab => tab.id === s.activeTabId)?.worksheetFileName} />
+            fileName={s.tabs.find(tab => tab.id === s.activeTabId)?.worksheetFileName} onOpenObjectDdl={openObjectDdl} />
         </div>
 
         {/* splitter */}

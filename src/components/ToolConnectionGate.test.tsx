@@ -19,7 +19,7 @@ const connections = [
   { id: "prod", name: "Production", user: "APP", host: "prod-db", database: "ORDERS", status: "idle" },
 ].map(c => ({ ...c, port: 1521, engine: "oracle", live: true, color: "#3974a6" })) as Connection[];
 
-async function setup(t: TestContext, options: { activeId?: string; fail?: boolean; empty?: boolean } = {}) {
+async function setup(t: TestContext, options: { activeId?: string; connectionId?: string; fail?: boolean; empty?: boolean } = {}) {
   const host = browser.document.createElement("div"); browser.document.body.append(host);
   const root = createRoot(host as unknown as HTMLElement);
   const requests: string[] = [];
@@ -33,7 +33,7 @@ async function setup(t: TestContext, options: { activeId?: string; fail?: boolea
       if (options.fail) { setList(previous => previous.map(c => c.id === id ? { ...c, status: "error", lastError: "Connection refused" } : c)); return; }
       setList(previous => previous.map(c => c.id === id ? { ...c, status: "connected" } : c)); setActiveConnId(id);
     } } as unknown as ReturnType<typeof useStudio>;
-    return <StudioSnapshot value={state}><ToolConnectionGate title="Sessions"><Reader /></ToolConnectionGate></StudioSnapshot>;
+    return <StudioSnapshot value={state}><ToolConnectionGate title="Sessions" connectionId={options.connectionId}><Reader /></ToolConnectionGate></StudioSnapshot>;
   }
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
   await act(async () => root.render(<App />));
@@ -75,6 +75,19 @@ test("connection failure keeps the picker available, shows the reason, and allow
   assert.match(host.querySelector('[role="alert"]')!.textContent!, /Connection refused/);
   assert.equal(mounted(), 0);
   await open(); assert.deepEqual(requests, ["prod", "prod"]);
+});
+
+test("a pinned tool uses only its own connection readiness", async t => {
+  const ready = await setup(t, { activeId: "prod", connectionId: "dev" });
+  assert.equal(ready.mounted(), 1);
+  assert.deepEqual(ready.requests, []);
+  const offline = await setup(t, { activeId: "dev", connectionId: "prod" });
+  assert.equal(offline.mounted(), 0);
+  assert.match(offline.host.textContent!, /Production/);
+  assert.equal(offline.host.querySelector("[data-connection-option]"), null);
+  await offline.open();
+  assert.deepEqual(offline.requests, ["prod"]);
+  assert.equal(offline.mounted(), 1);
 });
 
 test("a ready active connection bypasses the prompt; empty lists do not mount tools", async t => {

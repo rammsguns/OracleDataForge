@@ -22,6 +22,69 @@ function TestEditor(props: Omit<ComponentProps<typeof SqlEditor>, "find" | "onFi
 }
 after(async () => { await browser.happyDOM.close(); });
 
+test("Ctrl-click and Open DDL leave editing gestures intact and resolve the identifier at the caret", async t => {
+  const host = browser.document.createElement("div");
+  browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  const references: string[][] = [];
+  const source = `select case when count(*) > 0 then 1 end from "Sales Schema".orders join items on items.id = 1 where items.product_id = lookup_id;\r\n-- ignored_table\r\nleftover plain text`;
+  const onOpenObjectDdl = ({ parts }: { parts: string[] }) => references.push(parts);
+  await act(async () => root.render(<TestEditor value={source} onChange={() => {}} onOpenObjectDdl={onOpenObjectDdl} />));
+  const input = host.querySelector("textarea")!;
+  const click = (type: string, word: string, ctrlKey = false, metaKey = false) => act(async () => {
+    const position = input.value.indexOf(word) + 1;
+    input.setSelectionRange(position, position);
+    input.dispatchEvent(new browser.MouseEvent(type, { ctrlKey, metaKey, bubbles: true, cancelable: true }));
+  });
+
+  await click("click", "orders");
+  await click("click", "ignored_table", true);
+  for (const word of ["from", "where", "join", "case", "count", "product_id", "lookup_id", "leftover"]) {
+    await click("click", word, true);
+    await click("contextmenu", word);
+    assert.equal(browser.document.body.querySelector('[role="menuitem"]'), null, word);
+  }
+  assert.deepEqual(references, []);
+  await click("click", "orders", true);
+  assert.deepEqual(references, [["Sales Schema", "ORDERS"]]);
+  await click("click", "orders", false, true);
+  assert.deepEqual(references, [["Sales Schema", "ORDERS"], ["Sales Schema", "ORDERS"]]);
+  await click("contextmenu", "Sales Schema");
+  const item = browser.document.body.querySelector<InstanceType<typeof browser.HTMLButtonElement>>('[role="menuitem"]')!;
+  assert.equal(item.textContent, "Open DDL");
+  await act(async () => item.click());
+  assert.deepEqual(references, [["Sales Schema", "ORDERS"], ["Sales Schema", "ORDERS"], ["Sales Schema", "ORDERS"]]);
+  assert.equal(browser.document.body.querySelector('[role="menuitem"]'), null);
+});
+
+test("worksheet routine navigation jumps to script source and requests external routine source", async t => {
+  const host = browser.document.createElement("div");
+  browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  const source = `CREATE OR REPLACE PROCEDURE local_job AS BEGIN NULL; END;\n/\nBEGIN\n  local_job;\n  app.other_pkg.run_job;\nEND;`;
+  const requests: unknown[] = [];
+  await act(async () => root.render(<TestEditor value={source} onChange={() => {}}
+    onOpenObjectDdl={(reference, action) => requests.push([reference.parts, action])} />));
+  const input = host.querySelector("textarea")!;
+  const click = (name: string, type = "click") => act(async () => {
+    const offset = source.lastIndexOf(name) + 1;
+    input.setSelectionRange(offset, offset);
+    input.dispatchEvent(new browser.MouseEvent(type, { ctrlKey: type === "click", bubbles: true, cancelable: true }));
+  });
+  await click("local_job");
+  assert.equal(input.selectionStart, source.indexOf("local_job"));
+  assert.deepEqual(requests, []);
+  await click("run_job");
+  assert.deepEqual(requests.pop(), [["APP", "OTHER_PKG", "RUN_JOB"], "prefer-routine"]);
+  await click("run_job", "contextmenu");
+  const sourceItem = [...browser.document.body.querySelectorAll('[role="menuitem"]')].find(item => item.textContent === "Open Routine Source");
+  assert.ok(sourceItem);
+  await act(async () => (sourceItem as InstanceType<typeof browser.HTMLButtonElement>).click());
+  assert.deepEqual(requests.pop(), [["APP", "OTHER_PKG", "RUN_JOB"], "routine"]);
+});
+
 test("worksheet marks Find results and double-clicked words in independently chosen colors", async t => {
   const host = browser.document.createElement("div");
   browser.document.body.append(host);

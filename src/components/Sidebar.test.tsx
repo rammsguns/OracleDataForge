@@ -31,7 +31,7 @@ async function setup(t: TestContext, reconnect?: (id: string) => Promise<void>) 
       activeConnId: "dev", connections: list, accessRole: "Viewer", schemaBump: 0, groupRefresh: { labels: [], seq: 0 },
       setActiveConnId: (id: string) => calls.push(`select:${id}`), disconnectConn: async () => { calls.push("disconnect"); },
       reconnectConn: async (id: string) => { calls.push(`connect:${id}`); await reconnect?.(id); },
-      openTab: (kind: string, title: string, payload: string) => calls.push(JSON.stringify({ kind, title, payload })),
+      openTab: (kind: string, title: string, payload: string, _routine?: unknown, objectType?: string) => calls.push(JSON.stringify({ kind, title, payload, objectType })),
       removeConnection: () => calls.push("remove"), openSqlWorksheet: (sql: string, title: string) => calls.push(JSON.stringify({ sql, title })),
       captureConnectionStatus: () => () => true,
     } as unknown as ReturnType<typeof useStudio>;
@@ -154,11 +154,12 @@ test("object filters default to Packages and distinguish categories sharing the 
     schemaName: "APP", tables: [{ name: "APP_TABLE", rowCount: 1 }], views: ["APP_VIEW"],
     extras: [
       { label: "Packages", kind: "package", items: ["APP_PACKAGE"] },
+      { label: "Indexes", kind: "index", items: ["APP_TABLE"] },
       { label: "Queues Tables", kind: "table", items: ["APP_QUEUE_TABLE"] },
       { label: "Materialized Views", kind: "view", items: ["APP_MVIEW"] },
     ],
   }));
-  const { host, click } = await setup(t);
+  const { host, calls, click } = await setup(t);
   const filter = host.querySelector<HappySelect>("#schema-object-type")!;
   assert.equal(filter.value, "Packages");
   assert.ok([...filter.options].some(option => option.textContent === "Public Database Links"));
@@ -174,6 +175,17 @@ test("object filters default to Packages and distinguish categories sharing the 
   await select("Tables");
   assert.match(tree(), /APP_TABLE/);
   assert.doesNotMatch(tree(), /APP_QUEUE_TABLE|APP_PACKAGE/);
+  const table = [...host.querySelectorAll("button")].find(button => button.title.startsWith("APP_TABLE —"))!;
+  await act(async () => table.click());
+  assert.deepEqual(JSON.parse(calls.at(-1)!), { kind: "data", title: "APP_TABLE", payload: "APP_TABLE" });
+  const beforeDdl = calls.length;
+  await act(async () => table.dispatchEvent(new browser.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true })));
+  assert.equal(calls.length, beforeDdl + 1);
+  assert.deepEqual(JSON.parse(calls.at(-1)!), { kind: "object", title: "APP_TABLE", payload: "APP_TABLE", objectType: "TABLE" });
+  await select("Indexes");
+  const index = [...host.querySelectorAll("button")].find(button => button.title.startsWith("APP_TABLE —"))!;
+  await act(async () => index.dispatchEvent(new browser.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true })));
+  assert.deepEqual(JSON.parse(calls.at(-1)!), { kind: "object", title: "APP_TABLE (Index)", payload: "APP_TABLE", objectType: "INDEX" });
   await select("Views");
   assert.match(tree(), /APP_VIEW/);
   assert.doesNotMatch(tree(), /APP_MVIEW/);
@@ -261,6 +273,13 @@ test("Other Users browses visible schema objects lazily and opens owner-qualifie
   assert.ok([...host.querySelectorAll("button")].some(button => button.title.startsWith('Other.Owner.Some"Table —')));
   await click('Some"Table');
   assert.deepEqual(JSON.parse(calls.at(-1)!), { sql: 'SELECT * FROM "Other.Owner"."Some""Table";', title: 'Other.Owner.Some"Table' });
+  const table = [...host.querySelectorAll("button")].find(button => button.title.startsWith('Other.Owner.Some"Table —'))!;
+  const beforeDdl = calls.length;
+  await act(async () => table.dispatchEvent(new browser.MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true })));
+  assert.equal(calls.length, beforeDdl + 1);
+  const ddl = JSON.parse(calls.at(-1)!);
+  assert.equal(ddl.kind, "object");
+  assert.deepEqual(JSON.parse(ddl.payload.slice("owned-object:".length)), { connId: "dev", owner: "Other.Owner", name: 'Some"Table', type: "TABLE" });
   await click("Packages");
   await click("PKG");
   assert.match(JSON.parse(calls.at(-1)!).sql, /FROM all_source\nWHERE owner = 'Other.Owner' AND name = 'PKG' AND type = 'PACKAGE'/);

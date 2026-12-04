@@ -187,6 +187,8 @@ export function TitleBar() {
             </div>
             <section aria-label="Changelog">
               <h3 className="font-semibold text-ink mb-1">Changelog</h3>
+              <div className="font-mono text-accenthi">1.4.23 — 2026-12-04</div>
+              <p className="mt-1 mb-2">Ctrl-click (⌘-click on Mac) to open object DDL or jump to procedure and function source in SQL and PL/SQL editors, including worksheets and routines in other packages. The same shortcut opens DDL from schema browser rows.</p>
               <div className="font-mono text-accenthi">1.4.22 — 2026-12-03</div>
               <p className="mt-1 mb-2">Search and filter fields, including editor Find boxes, suggest up to 10 recent searches. Reloading or reopening the app clears the history.</p>
               <div className="font-mono text-accenthi">1.4.21 — 2026-12-03</div>
