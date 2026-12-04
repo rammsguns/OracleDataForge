@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, Database, Search, X } from "lucide-react";
 import type { Connection } from "../types";
@@ -70,10 +71,16 @@ export default function ConnectionPicker({ connections, value, onChange, label, 
     {open && !disabled && <section id={popupId} aria-label={`${label} connection options`} className={`${inlineOptions ? "relative" : "absolute left-0 right-0 top-full z-40 shadow-2xl"} mt-1 rounded-lg border border-bdr bg-panel overflow-hidden`}>
       <div className="p-3 space-y-2 border-b border-bdrsoft bg-panel2">
         <div className="relative flex items-center"><Search size={14} className="absolute left-2 text-mute pointer-events-none" />
-          <input ref={searchInput} aria-label={`Search ${label} connections`} value={search} placeholder="Search name, schema, host or service…"
+          <SearchInput historyKey="connection-picker" ref={searchInput} aria-label={`Search ${label} connections`} value={search} placeholder="Search name, schema, host or service…"
             className={`${inputCls} w-full pl-7 pr-7`} onChange={e => setSearch(e.target.value)} onKeyDown={e => {
               if (e.key === "Enter" && filtered.length) { e.preventDefault(); choose(filtered[0].id); }
-              if (e.key === "ArrowDown") { e.preventDefault(); root.current?.querySelector<HTMLButtonElement>("[data-connection-option]")?.focus(); }
+              if (e.key === "ArrowDown" && !e.altKey) {
+                const query = e.currentTarget.value.toLocaleLowerCase();
+                const suggestions = [...(e.currentTarget.list?.options ?? [])];
+                if (suggestions.some(option => option.value.toLocaleLowerCase().includes(query))) return;
+                e.preventDefault();
+                root.current?.querySelector<HTMLButtonElement>("[data-connection-option]")?.focus();
+              }
             }} />
           {search && <button type="button" aria-label={`Clear ${label} connection search`} className="absolute right-2 text-mute hover:text-ink" onClick={() => { setSearch(""); searchInput.current?.focus(); }}><X size={13} /></button>}
         </div>

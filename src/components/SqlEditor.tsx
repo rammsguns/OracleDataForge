@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import HorizontalScrollbar from "./HorizontalScrollbar";
 import { useCodeCompletion } from "./useCodeCompletion";
 import { useEditorUndo } from "./useEditorUndo";
@@ -287,7 +288,7 @@ export default function SqlEditor({
         <label htmlFor={findId} className="flex items-center gap-1 text-mute" title="Find (Ctrl+F or Cmd+F)">
           <Search size={13} aria-hidden /> Find
         </label>
-        <input id={findId} ref={findRef} value={query} onChange={e => onFindChange({ ...find, query: e.target.value })}
+        <SearchInput historyKey="worksheet-find" id={findId} ref={findRef} value={query} onChange={e => onFindChange({ ...find, query: e.target.value })}
           onKeyDown={e => {
             if (e.key === "Escape") focusEditor();
             if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey) {

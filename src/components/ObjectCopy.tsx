@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -936,7 +937,7 @@ function ObjectPicker({
         </h3>
         <label className="flex items-center gap-2">
           <span className="text-[11px] text-mute">Name</span>
-          <input
+          <SearchInput historyKey={`object-copy:${plan.label}`}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter the list on the left…"

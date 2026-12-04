@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownToDot, ArrowUpFromDot, CheckCircle2, GitFork, Search, Waypoints } from "lucide-react";
 import { useStudio } from "../state/store";
@@ -159,7 +160,7 @@ export default function DependencyExplorer({ initialObject }: { initialObject?: 
         <span className="text-[12px] font-semibold text-soft whitespace-nowrap max-md:hidden">Dependency Explorer</span>
         <div className="relative flex-1 max-w-80">
           <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-mute" />
-          <input
+          <SearchInput historyKey="dependency-object"
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && analyze(name)}

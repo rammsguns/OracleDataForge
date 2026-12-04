@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ConfirmRequiredError } from '../utils/api';
 import { copyRowLimitFor, indexTableDependencies, limitedCopyCount, tableDataSelection, TABLE_COPY_DEFAULT_LOB_ROWS, TABLE_COPY_DEFAULT_TOTAL_ROWS, TABLE_COPY_MAX_ROWS, TABLE_COPY_MAX_TABLES } from '../utils/tableDataDependencies';
@@ -377,7 +378,7 @@ export default function TableDataCopy({ sourceId, targetId }: { sourceId: string
       <div className="space-y-1">
         <div className="flex items-center gap-2 flex-wrap">
           <label htmlFor="copy-all-where">WHERE for all selected tables</label>
-          <input id="copy-all-where" type="text" value={allWhere} placeholder="num_anio = 2026" maxLength={2000} disabled={busy || !!filterBusy}
+          <SearchInput historyKey="table-copy-all-where" id="copy-all-where" type="text" value={allWhere} placeholder="num_anio = 2026" maxLength={2000} disabled={busy || !!filterBusy}
             onChange={e => setAllWhere(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && names.length) { e.preventDefault(); void applyAllFilter(names); } }}
             className={`flex-1 min-w-48 max-w-xl rounded border bg-panel px-1.5 py-0.5 font-mono ${allWherePending ? 'border-warn' : 'border-bdr'}`} />
           <Btn variant="outline" disabled={busy || !!filterBusy || !allWhere.trim() || !names.length} onClick={() => void applyAllFilter(names)}
@@ -409,7 +410,7 @@ export default function TableDataCopy({ sourceId, targetId }: { sourceId: string
           <select value={matchMode} onChange={e => setMatchMode(e.target.value as TableMatchMode)} aria-label="How table names are matched" className="rounded border border-bdr bg-panel px-1.5 py-0.5">
             {TABLE_MATCH_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
-          <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={matchMode === 'pattern' ? 'e.g. CAT_*  or  *_TEMP*' : 'e.g. CAT_  or  TEMP, BAK'}
+          <SearchInput historyKey="table-copy-names" type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={matchMode === 'pattern' ? 'e.g. CAT_*  or  *_TEMP*' : 'e.g. CAT_  or  TEMP, BAK'}
             aria-label="Find tables by name" title="Separate several names with commas or spaces; a table matches any of them (“Doesn’t contain” excludes all of them)"
             className="w-56 rounded border border-bdr bg-panel px-1.5 py-0.5 font-mono" />
           <select value={show} onChange={e => setShow(e.target.value as typeof show)} aria-label="Show tables" className="rounded border border-bdr bg-panel px-1.5 py-0.5">
@@ -474,7 +475,7 @@ export default function TableDataCopy({ sourceId, targetId }: { sourceId: string
           {filterOpen[table.name] && <div className="basis-full pl-6 space-y-1">
             <div className="flex gap-2 items-center flex-wrap">
               <span className="font-mono text-mute">WHERE</span>
-              <input type="text" ref={el => { filterInputs.current[table.name] = el; }} value={filterText[table.name] ?? ''} placeholder="num_anio = 2026" maxLength={2000} aria-label={`WHERE filter for ${table.name}`}
+              <SearchInput historyKey="table-copy-table-where" type="text" ref={el => { filterInputs.current[table.name] = el; }} value={filterText[table.name] ?? ''} placeholder="num_anio = 2026" maxLength={2000} aria-label={`WHERE filter for ${table.name}`}
                 onChange={e => { const text = e.target.value; setFilterText(prev => ({ ...prev, [table.name]: text })); }}
                 onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void applyFilter(table.name); } }}
                 className={`flex-1 min-w-48 rounded border bg-panel px-1.5 py-0.5 font-mono ${filterErrors[table.name] ? 'border-err' : 'border-bdr'}`} />

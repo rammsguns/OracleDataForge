@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useEffect, useState } from "react";
 import { Activity, ArchiveRestore, CalendarClock, ChevronDown, ChevronRight, ChevronsDownUp, Database, FileCode2, Folder, FolderOpen, Gauge, HardDrive, ListFilter, Plus, RefreshCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Terminal } from "lucide-react";
 import { useStudio } from "../state/store";
@@ -30,7 +31,7 @@ function CatalogPage({ connectionId, page }: { connectionId: string; page: DbaPa
   }, [connectionId, page, revision]);
   return <div className="p-4 space-y-4">
     <div className="flex items-center gap-3 flex-wrap">
-      <label className="flex items-center gap-2 min-w-48"><ListFilter size={14} className="text-mute" /><input aria-label="Filter rows" className={inputCls} placeholder="Filter loaded rows…" value={filter} onChange={e => setFilter(e.target.value)} /></label>
+      <label className="flex items-center gap-2 min-w-48"><ListFilter size={14} className="text-mute" /><SearchInput historyKey={`dba-catalog:${page.id}`} aria-label="Filter rows" className={inputCls} placeholder="Filter loaded rows…" value={filter} onChange={e => setFilter(e.target.value)} /></label>
       {report && <span className="text-[11px] text-mute">Read at {new Date(report.capturedAt).toLocaleTimeString()}</span>}
       <Btn className="ml-auto" variant="outline" disabled={loading} onClick={() => refresh(n => n + 1)}><RefreshCcw size={13} /> Refresh</Btn>
     </div>
@@ -68,7 +69,7 @@ export default function DbaManager({ initialPage }: { initialPage?: string } = {
     <div className="flex flex-1 min-h-0 min-w-0">
       <aside className="w-64 min-w-52 max-w-[45%] shrink-0 border-r border-bdr bg-bg flex flex-col" aria-label="DBA navigation">
         <div className="h-10 px-3 flex items-center border-b border-bdrsoft gap-1"><span className="text-[11px] uppercase tracking-wider font-semibold text-mute mr-auto">Connections</span><Btn variant="toolbar" title="New Oracle connection" onClick={() => s.setWizardOpen(true)}><Plus size={14} /></Btn><Btn variant="toolbar" title="Collapse all modules" onClick={() => { setExpanded({}); setCollapsedConnections(Object.fromEntries(connections.map(c => [c.id, true]))); }}><ChevronsDownUp size={14} /></Btn></div>
-        <label className="m-2 flex items-center gap-2 rounded-md border border-bdr bg-panel px-2"><Search size={13} className="text-mute shrink-0" /><input className="w-full bg-transparent outline-none text-xs py-2" aria-label="Find DBA module" placeholder="Find a module…" value={search} onChange={e => setSearch(e.target.value)} /></label>
+        <label className="m-2 flex items-center gap-2 rounded-md border border-bdr bg-panel px-2"><Search size={13} className="text-mute shrink-0" /><SearchInput historyKey="dba-modules" className="w-full bg-transparent outline-none text-xs py-2" aria-label="Find DBA module" placeholder="Find a module…" value={search} onChange={e => setSearch(e.target.value)} /></label>
         <nav className="flex-1 overflow-auto pb-3" aria-label="DBA connections and modules">
           {!connections.length && <p className="px-3 py-4 text-xs text-mute">Add an Oracle connection to begin.</p>}
           {connections.map(c => {

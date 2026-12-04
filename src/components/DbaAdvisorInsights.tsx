@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -98,11 +99,11 @@ function Chips<T extends string>({ value, options, onChange }: { value: T; optio
   );
 }
 
-function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+function SearchBox({ value, onChange, placeholder, historyKey }: { value: string; onChange: (v: string) => void; placeholder: string; historyKey: string }) {
   return (
     <label className="relative block w-56 max-w-full">
       <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-mute pointer-events-none" />
-      <input className={`${inputCls} !h-7 !pl-7 !text-[12px]`} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={placeholder} />
+      <SearchInput historyKey={historyKey} className={`${inputCls} !h-7 !pl-7 !text-[12px]`} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={placeholder} />
     </label>
   );
 }
@@ -260,7 +261,7 @@ export function SlowSqlPanel({ data }: { data: DbaInsights }) {
         />
         <span className="w-px h-5 bg-bdrsoft" />
         <Chips value={minMs} onChange={setMinMs} options={MIN_MS.map((m) => ({ id: m.id, label: m.label }))} />
-        <div className="ml-auto"><SearchBox value={term} onChange={setTerm} placeholder="Filter text, SQL ID, schema…" /></div>
+        <div className="ml-auto"><SearchBox historyKey="dba-advisor-sql" value={term} onChange={setTerm} placeholder="Filter text, SQL ID, schema…" /></div>
       </div>
       {rows.length === 0 ? (
         <Empty>No statements match these filters.</Empty>
@@ -351,7 +352,7 @@ export function PlsqlPanel({ data }: { data: DbaInsights }) {
           onChange={setType}
           options={[{ id: "all", label: "All", count: data.programs.length }, ...types.map((t) => ({ id: t, label: t.toLowerCase(), count: data.programs.filter((p) => p.type === t).length }))]}
         />
-        <div className="ml-auto"><SearchBox value={term} onChange={setTerm} placeholder="Filter by name…" /></div>
+        <div className="ml-auto"><SearchBox historyKey="dba-advisor-name" value={term} onChange={setTerm} placeholder="Filter by name…" /></div>
       </div>
       {rows.length === 0 ? (
         <Empty>No application PL/SQL has SQL in the cursor cache right now.</Empty>

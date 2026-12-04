@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useMemo, useRef, useState } from "react";
 import { ArrowRight, ArrowLeftRight, Download, GitCompareArrows, Plug, Search } from "lucide-react";
 import { useStudio } from "../state/store";
@@ -197,7 +198,7 @@ export default function SchemaCompare() {
     {busy && <div role="status" className="p-4 flex items-center gap-2 text-accenthi"><Spinner />{busy === 'types' ? 'Loading object types…' : busy === "loading" ? "Loading objects for selected types…" : `Comparing ${chosen.length} objects${compareData ? " and table data" : ""}…`}</div>}
     {catalogs && packageMode && !result && connectionsReady && <div className="px-5 pb-5"><PackageInstall key={`${sourceId}:${targetId}:${catalogs[0].schema}:${catalogs[1].schema}`} sourceId={sourceId} targetId={targetId} catalogs={catalogs} tablespaces={tablespaces} /></div>}
     {catalogs && !result && !packageMode && <div className="p-5 space-y-3">
-      <div className="flex items-center flex-wrap gap-2"><Search size={14} /><input aria-label="Filter objects" className={inputCls} placeholder="Find objects…" value={search} onChange={e => setSearch(e.target.value)} />
+      <div className="flex items-center flex-wrap gap-2"><Search size={14} /><SearchInput historyKey="schema-compare-objects" aria-label="Filter objects" className={inputCls} placeholder="Find objects…" value={search} onChange={e => setSearch(e.target.value)} />
         <Btn onClick={() => setPicked(new Set([...picked, ...visible.map(compareObjectKey)]))}>Select visible</Btn>
         <Btn onClick={() => setPicked(new Set([...picked].filter(k => !visible.some(o => compareObjectKey(o) === k))))}>Clear visible</Btn>
         <span className="text-mute ml-auto">{chosen.length} selected · 500 maximum per comparison</span>
@@ -224,7 +225,7 @@ export default function SchemaCompare() {
         <Btn variant="outline" disabled={!selected.size} onClick={downloadDeployment}><Download size={13} />{scriptOutput === "single" ? "Download SQL" : "Download scripts by type (ZIP)"}</Btn>
       </div>
       {(includeDrops || includeData || result.objects.some(o => o.warning)) && <p className="text-warn">Review destructive changes, privileges, dependencies and triggers before deployment. Object ordering is by type; cross-object dependencies and cycles may need manual reordering. No changes have been applied.</p>}
-      <div className="flex flex-wrap gap-2 items-center"><input aria-label="Filter comparison results" className={inputCls} placeholder="Find result…" value={resultSearch} onChange={e => setResultSearch(e.target.value)} /><Btn onClick={() => setSelected(new Set(result.objects.filter(o => o.status !== "same" && o.status !== "error" && (includeDrops || o.status !== "targetOnly") || o.data?.status === "different").map(o => o.key)))}>Select differences</Btn><Btn onClick={() => setSelected(new Set())}>Clear selection</Btn></div>
+      <div className="flex flex-wrap gap-2 items-center"><SearchInput historyKey="schema-compare-results" aria-label="Filter comparison results" className={inputCls} placeholder="Find result…" value={resultSearch} onChange={e => setResultSearch(e.target.value)} /><Btn onClick={() => setSelected(new Set(result.objects.filter(o => o.status !== "same" && o.status !== "error" && (includeDrops || o.status !== "targetOnly") || o.data?.status === "different").map(o => o.key)))}>Select differences</Btn><Btn onClick={() => setSelected(new Set())}>Clear selection</Btn></div>
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(340px,2fr)_minmax(400px,3fr)] border border-bdr rounded overflow-hidden min-h-[380px]">
         <div className="overflow-auto max-h-[65vh] border-r border-bdr"><table className="w-full text-left"><thead className="bg-panel2 sticky top-0"><tr><th className="p-2">Use</th><th>Object / type</th><th>Status</th><th>Data</th></tr></thead><tbody>{result.objects.filter(o => (status === "all" || o.status === status) && `${o.name} ${o.type}`.toLowerCase().includes(resultSearch.toLowerCase())).map(o => <tr key={o.key} className={`border-t border-bdrsoft ${detailKey === o.key ? "bg-accentdim" : "hover:bg-panel2"}`}>
           <td className="p-2"><input aria-label={`Deploy ${o.type} ${o.name}`} type="checkbox" checked={selected.has(o.key)} disabled={o.status === "error"} onChange={() => setSelected(toggle(selected, o.key))} /></td>

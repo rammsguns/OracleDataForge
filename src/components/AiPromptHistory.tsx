@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import { useEffect, useState } from 'react';
 import { Clock3, Search, Trash2 } from 'lucide-react';
 import { AI_TASKS } from '../utils/ai';
@@ -29,7 +30,7 @@ export default function AiPromptHistory({ storageKey, busy, onReuse, onReopen }:
         <p className="text-[12px] text-mute">Questions and AI replies are saved in this browser for this workspace account. History keeps up to {AI_PROMPT_LIMIT} exchanges within a 1,600,000-character text budget; older exchanges expire first. Replies may include sensitive database information. Attached source and raw view snapshots or evidence are excluded.</p>
         {!archive.persisted && <p role="status" className="text-[12px] text-warn">Browser storage is unavailable or full. Recent changes are kept for this page only.</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-2 flex-1 min-w-40"><Search size={14} /><input autoFocus aria-label="Search AI history" className={`${inputCls} w-full`} placeholder="Search questions, answers, tasks, objects…" value={query} onChange={event => setQuery(event.target.value)} /></label>
+          <label className="flex items-center gap-2 flex-1 min-w-40"><Search size={14} /><SearchInput historyKey="ai-prompt-history" autoFocus aria-label="Search AI history" className={`${inputCls} w-full`} placeholder="Search questions, answers, tasks, objects…" value={query} onChange={event => setQuery(event.target.value)} /></label>
           <Btn disabled={!archive.entries.length} onClick={() => setClearing(true)}><Trash2 size={12} />Clear history</Btn>
         </div>
         {clearing && <div className="rounded border border-bdr p-3 space-y-2 text-[12px]">

@@ -1,3 +1,4 @@
+import SearchInput from "./SearchInput";
 import HorizontalScrollbar from "./HorizontalScrollbar";
 import { useCodeCompletion } from "./useCodeCompletion";
 import { useEditorUndo } from "./useEditorUndo";
@@ -399,7 +400,7 @@ const CodeEditor = forwardRef<
       <div className="shrink-0 flex flex-col gap-1 px-2 py-1.5 border-b border-bdrsoft bg-panel font-sans">
         <div className="flex items-center gap-1 flex-wrap">
           <Search size={13} className="text-mute shrink-0" aria-hidden />
-          <input
+          <SearchInput historyKey="object-editor-find"
             ref={findRef}
             value={fr.q}
             onChange={(e) => setFr((f) => ({ ...f, q: e.target.value }))}
