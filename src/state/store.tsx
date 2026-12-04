@@ -80,7 +80,7 @@ interface Store {
   worksheetSaveError: boolean;
   tabs: Tab[];
   activeTabId: string;
-  openTab: (kind: TabKind, title: string, payload?: string, routineSource?: Tab["routineSource"], objectType?: string) => void;
+  openTab: (kind: TabKind, title: string, payload?: string, routineSource?: Tab["routineSource"], objectType?: string, objectConnectionId?: string) => void;
   closeTab: (id: string) => void;
   setActiveTabId: (id: string) => void;
   /** mark a tab as having unsaved changes (shows a dot; closing asks for confirmation) */
@@ -539,7 +539,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setToasts((t) => t.filter((x) => x.id !== id));
   }, []);
 
-  const openTab = useCallback((kind: TabKind, title: string, payload?: string, routineSource?: Tab["routineSource"], objectType?: string) => {
+  const openTab = useCallback((kind: TabKind, title: string, payload?: string, routineSource?: Tab["routineSource"], objectType?: string, objectConnectionId?: string) => {
     const fullAccess = accessRole === "Administrator" || accessRole === "Developer";
     const viewerTabs: TabKind[] = ["worksheet", "data", "object", "history", "deps", "versions"];
     const allowed = kind === "ai" || kind === "text" || kind === "text-compare" || fullAccess || (accessRole === "Viewer" ? viewerTabs.includes(kind) : kind === "data");
@@ -547,15 +547,24 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       toast("warning", accessRole === "Analyst" ? "Analyst access is limited to table data" : "Your role does not have access to this feature");
       return;
     }
+    const activeConnection = connectionSelection.current.connectionId;
+    const connectionId = kind === "object" && objectType ? objectConnectionId ?? activeConnection : undefined;
     const existing = kind === "text" ? undefined : tabsRef.current.find(t =>
-      t.kind === kind && t.payload === payload && (!objectType || objectTabType(t) === objectType));
+      t.kind === kind && t.payload === payload && (!objectType || objectTabType(t) === objectType) &&
+      (!connectionId || (t.connectionId ?? activeConnection) === connectionId));
     if (existing) {
-      if (routineSource) setTabs(previous => previous.map(tab => tab.id === existing.id ? { ...tab, routineSource } : tab));
+      if (routineSource || connectionId && !existing.connectionId) {
+        setTabs(previous => previous.map(tab => tab.id === existing.id
+          ? { ...tab, ...(routineSource && { routineSource }), ...(connectionId && { connectionId }) } : tab));
+      }
       setActiveTabId(existing.id);
       return;
     }
     const id = `t${tabSeq++}`;
-    setTabs((prev) => [...prev, { id, kind, title, payload, ...(routineSource && { routineSource }), ...(objectType && { objectType }), ...(kind === "worksheet" ? { connectionId: connectionSelection.current.connectionId } : {}) }]);
+    setTabs(prev => [...prev, {
+      id, kind, title, payload, ...(routineSource && { routineSource }), ...(objectType && { objectType }),
+      ...(kind === "worksheet" ? { connectionId: activeConnection } : connectionId ? { connectionId } : {}),
+    }]);
     setActiveTabId(id);
   }, [accessRole, toast]);
 
@@ -599,7 +608,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           confirmLabel: "Discard & close",
           danger: true,
           onConfirm: () => {
-            if (t.kind === "object" && t.payload) discardEditsFor(objectEditIdentity(t.payload, t.objectType));
+            if (t.kind === "object" && t.payload) discardEditsFor(objectEditIdentity(t.payload, t.objectType), t.connectionId);
             if (t.kind === "tabledesign" && t.payload) discardTableBuffer(t.payload);
             doCloseTab(id);
           },

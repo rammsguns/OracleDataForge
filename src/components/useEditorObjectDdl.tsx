@@ -32,9 +32,10 @@ export function useOpenObjectDdl(connectionId?: string, scopeOwner?: string, tra
       const { owner, name, type, member } = object;
       const samePackage = member && sourcePackage?.name === name && sourcePackage.owner === owner;
       const conn = connections.find(item => item.id === connectionId);
-      const locallyOwned = activeConnId === connectionId && !!conn?.user && schemaOf(conn) === owner;
+      const locallyOwned = !!conn?.user && schemaOf(conn) === owner;
       const matchingBareTab = locallyOwned
-        ? tabs?.find(tab => tab.kind === "object" && tab.payload === name && objectTabType(tab) === type)
+        ? tabs?.find(tab => tab.kind === "object" && tab.payload === name && objectTabType(tab) === type &&
+          (tab.connectionId ?? activeConnId) === connectionId)
         : undefined;
       const matchingOwnedTab = tabs?.find(tab => {
         if (tab.kind !== "object" || !tab.payload) return false;
@@ -44,9 +45,9 @@ export function useOpenObjectDdl(connectionId?: string, scopeOwner?: string, tra
       const reveal = member ? { member } : undefined;
       const existing = (samePackage && sourcePackage?.payload) || matchingBareTab?.payload || matchingOwnedTab?.payload;
       const title = `${owner}.${name} (${type})`;
-      if (existing === name) openTab("object", title, existing, reveal, type);
+      if (existing === name) openTab("object", title, existing, reveal, type, connectionId);
       else if (existing) openTab("object", title, existing, reveal);
-      else if (locallyOwned) openTab("object", `${name} (${type})`, name, reveal, type);
+      else if (locallyOwned) openTab("object", `${name} (${type})`, name, reveal, type, connectionId);
       else openTab("object", title, ownedObjectPayload({ connId: connectionId, owner, name, type }), reveal);
     } catch (error) {
       if (current()) toast("error", (error as Error).message);

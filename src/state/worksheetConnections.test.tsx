@@ -55,6 +55,17 @@ test('worksheets inherit, independently select, restore and persist their connec
     await act(async () => studio.setActiveTabId(first));
     assert.equal(studio.activeConnId, 'a');
     assert.deepEqual(studio.worksheetFind, firstFind);
+    await act(async () => studio.openTab('object', 'JOBS (Package)', 'JOBS', { member: 'Run' }, 'PACKAGE', 'a'));
+    const jobsA = studio.activeTabId;
+    assert.equal(studio.activeConnId, 'b');
+    assert.equal(studio.tabs.find(tab => tab.id === jobsA)?.connectionId, 'a');
+    await act(async () => studio.openTab('object', 'JOBS (Package)', 'JOBS', undefined, 'PACKAGE', 'b'));
+    const jobsB = studio.activeTabId;
+    assert.notEqual(jobsA, jobsB);
+    await act(async () => studio.openTab('object', 'JOBS (Package)', 'JOBS', undefined, 'PACKAGE', 'a'));
+    assert.equal(studio.activeTabId, jobsA);
+    await act(async () => studio.closeTab(jobsA));
+    await act(async () => studio.closeTab(jobsB));
     await act(async () => studio.setActiveTabId(second));
     assert.equal(studio.activeConnId, 'b');
     assert.deepEqual(studio.worksheetFind, secondFind);

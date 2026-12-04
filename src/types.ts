@@ -119,7 +119,7 @@ export interface Tab {
   payload?: string; // e.g. table name for data/object tabs
   objectType?: string; // Dictionary type for an unqualified Object Editor payload.
   routineSource?: { member: string }; // One request to reveal a member in the object editor.
-  connectionId?: string; // Selected connection for a worksheet.
+  connectionId?: string; // Connection for a worksheet or a typed Object Editor tab.
   worksheetFileName?: string; // File name used when a SQL worksheet was opened from disk.
   dirty?: boolean;
 }

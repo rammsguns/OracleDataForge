@@ -805,10 +805,12 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType, routineSou
 
 /** Every connection is live, so the source always comes from the data dictionary.
  *  The old mock branch (sample tables + canned DDL) was unreachable and is gone. */
-export default function ObjectEditor({ object, tabId, objectType, routineSource }: { object: string; tabId: string; objectType?: string; routineSource?: Tab["routineSource"] }) {
+export default function ObjectEditor({ object, tabId, connectionId, objectType, routineSource }: {
+  object: string; tabId: string; connectionId?: string; objectType?: string; routineSource?: Tab["routineSource"];
+}) {
   const s = useStudio();
   const owned = parseOwnedObject(object);
-  const conn = s.connections.find((c) => c.id === (owned?.connId ?? s.activeConnId));
+  const conn = s.connections.find((c) => c.id === (owned?.connId ?? connectionId ?? s.activeConnId));
   if (conn?.live && owned) return <LiveObjectEditor key={object} connId={conn.id} object={owned.name} owner={owned.owner} objectType={owned.type} tabId={tabId} routineSource={routineSource} />;
   if (conn?.live) return <LiveObjectEditor key={`${conn.id}.${object}`} connId={conn.id} object={object} objectType={objectType} tabId={tabId} routineSource={routineSource} />;
   return (

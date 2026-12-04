@@ -147,13 +147,14 @@ test('a pending DDL lookup cannot open a tab after the object editor loses focus
 
 test('routine navigation reuses an editable local package tab and preserves exact type for a new one', async t => {
   const source = 'CREATE PROCEDURE report_data IS BEGIN jobs.run_job(); END;';
-  t.mock.method(api, 'source', async () => ({ name: 'REPORT_DATA', type: 'PROCEDURE', source }));
+  const loadSource = t.mock.method(api, 'source', async () => ({ name: 'REPORT_DATA', type: 'PROCEDURE', source }));
   t.mock.method(api, 'resolveObject', async () => ({ owner: 'APP', name: 'JOBS', type: 'PACKAGE', member: 'RUN_JOB' }));
   const opened: unknown[][] = [];
   const studio = {
-    activeConnId: 'nav', activeTabId: 'source', accessRole: 'Developer', connections: [{ id: 'nav', live: true, user: 'APP' }],
+    activeConnId: 'other', activeTabId: 'source', accessRole: 'Developer',
+    connections: [{ id: 'nav', live: true, user: 'APP' }, { id: 'other', live: true, user: 'APP' }],
     setTabDirty: () => {}, toast: () => {}, openTab: (...args: unknown[]) => { opened.push(args); },
-    tabs: [{ id: 'jobs', kind: 'object', payload: 'JOBS', title: 'JOBS (Package)', dirty: true }],
+    tabs: [{ id: 'jobs', kind: 'object', connectionId: 'nav', payload: 'JOBS', title: 'JOBS (Package)', dirty: true }],
   } as unknown as ReturnType<typeof useStudio>;
   const host = browser.document.createElement('div');
   browser.document.body.append(host);
@@ -161,7 +162,7 @@ test('routine navigation reuses an editable local package tab and preserves exac
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
   const navigate = async (tabs: typeof studio.tabs) => {
     await act(async () => root.render(
-      <StudioSnapshot value={{ ...studio, tabs }}><ObjectEditor object="REPORT_DATA" tabId="source" /></StudioSnapshot>
+      <StudioSnapshot value={{ ...studio, tabs }}><ObjectEditor object="REPORT_DATA" tabId="source" connectionId="nav" /></StudioSnapshot>
     ));
     const editor = host.querySelector('textarea')!;
     const offset = source.indexOf('run_job') + 1;
@@ -169,9 +170,10 @@ test('routine navigation reuses an editable local package tab and preserves exac
     await act(async () => editor.dispatchEvent(new browser.MouseEvent('click', { bubbles: true, ctrlKey: true })));
   };
   await navigate(studio.tabs);
-  assert.deepEqual(opened[0], ['object', 'APP.JOBS (PACKAGE)', 'JOBS', { member: 'RUN_JOB' }, 'PACKAGE']);
+  assert.deepEqual(loadSource.mock.calls[0].arguments.slice(0, 1), ['nav']);
+  assert.deepEqual(opened[0], ['object', 'APP.JOBS (PACKAGE)', 'JOBS', { member: 'RUN_JOB' }, 'PACKAGE', 'nav']);
   await navigate([]);
-  assert.deepEqual(opened[1], ['object', 'JOBS (PACKAGE)', 'JOBS', { member: 'RUN_JOB' }, 'PACKAGE']);
+  assert.deepEqual(opened[1], ['object', 'JOBS (PACKAGE)', 'JOBS', { member: 'RUN_JOB' }, 'PACKAGE', 'nav']);
 });
 
 test('materialized view details show the last refresh separately from the last DDL change', async t => {
