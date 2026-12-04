@@ -116,6 +116,35 @@ test('owned objects use the selected owner and connection in the read-only objec
   assert.equal(editor.selectionStart, editor.value.indexOf('run_job IS'));
 });
 
+test('a pending DDL lookup cannot open a tab after the object editor loses focus', async t => {
+  const source = 'CREATE PROCEDURE report_data IS BEGIN INSERT INTO order_log VALUES (1); END;';
+  t.mock.method(api, 'source', async () => ({ name: 'REPORT_DATA', type: 'PROCEDURE', source }));
+  let finish!: (value: Awaited<ReturnType<typeof api.resolveObject>>) => void;
+  const resolve = t.mock.method(api, 'resolveObject', () => new Promise<Awaited<ReturnType<typeof api.resolveObject>>>(done => { finish = done; }));
+  const opened: unknown[][] = [];
+  const studio = {
+    activeConnId: 'nav', accessRole: 'Developer', connections: [{ id: 'nav', live: true, user: 'APP' }],
+    setTabDirty: () => {}, toast: () => {}, openTab: (...args: unknown[]) => { opened.push(args); },
+  } as unknown as ReturnType<typeof useStudio>;
+  const host = browser.document.createElement('div');
+  browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  const render = (activeTabId: string) => act(async () => root.render(
+    <StudioSnapshot value={{ ...studio, activeTabId }}><ObjectEditor object="nav:REPORT_DATA" tabId="source" /></StudioSnapshot>
+  ));
+  await render('source');
+  const editor = host.querySelector('textarea')!;
+  const offset = source.indexOf('order_log') + 1;
+  editor.setSelectionRange(offset, offset);
+  await act(async () => editor.dispatchEvent(new browser.MouseEvent('click', { bubbles: true, ctrlKey: true })));
+  assert.equal(resolve.mock.callCount(), 1);
+  await render('worksheet');
+  await render('source');
+  await act(async () => finish({ owner: 'APP', name: 'ORDER_LOG', type: 'TABLE' }));
+  assert.deepEqual(opened, []);
+});
+
 test('materialized view details show the last refresh separately from the last DDL change', async t => {
   const object = 'SALES_SUMMARY';
   let lastRefreshDate: string | null = null;

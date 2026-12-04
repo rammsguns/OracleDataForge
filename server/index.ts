@@ -7153,15 +7153,16 @@ app.post("/api/connections/:id/package-presence", requireSchemaMetadataAccess, (
 app.post("/api/connections/:id/resolve-object", requireSchemaMetadataAccess, async (req, res) => {
   const c = registry.get(routeId(req));
   if (!c) return res.status(404).json({ error: "Unknown connection (backend may have restarted — recreate it)" });
-  const { parts, scopeOwner = "", transactionId, routine = false, scopePackage = "" } = req.body ?? {};
+  const { parts, scopeOwner = "", transactionId, routine = false, scopePackage = "", objectType = "" } = req.body ?? {};
   const validName = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 128;
   if (!Array.isArray(parts) || parts.length < 1 || parts.length > 3 || !parts.every(validName) ||
       (scopeOwner !== "" && !validName(scopeOwner)) || (scopePackage !== "" && !validName(scopePackage)) ||
+      (objectType !== "" && !validName(objectType)) ||
       typeof routine !== "boolean" || (transactionId !== undefined && typeof transactionId !== "string")) {
     return res.status(400).json({ error: "Invalid object reference." });
   }
   const resolve = (conn: oracledb.Connection) => routine
-    ? resolveRoutineReference(conn, parts, scopeOwner, scopePackage) : resolveObjectReference(conn, parts, scopeOwner);
+    ? resolveRoutineReference(conn, parts, scopeOwner, scopePackage) : resolveObjectReference(conn, parts, scopeOwner, objectType);
   try {
     if (transactionId) {
       res.json(await worksheetSessions.use(transactionId, worksheetOwner(req), c.id, resolve));

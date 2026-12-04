@@ -9,11 +9,12 @@ interface ObjectSource {
 type Row = Record<string, unknown>;
 
 async function findReferenceObject(conn: oracledb.Connection, explicitOwner: string, explicitName: string,
-  localName = "", scopeOwner = "", memberRef = false, callable = "") {
+  localName = "", scopeOwner = "", memberRef = false, callable = "", objectType = "") {
   const result = await conn.execute<Row>(
     `SELECT owner, object_name, object_type FROM all_objects
       WHERE subobject_name IS NULL
         AND object_type NOT IN ('PACKAGE BODY', 'TYPE BODY')
+        AND (:object_type IS NULL OR object_type = :object_type)
         AND (:callable IS NULL OR object_type = 'SYNONYM'
           OR (:callable = 'routine' AND object_type IN ('FUNCTION', 'PROCEDURE'))
           OR (:callable = 'package' AND object_type = 'PACKAGE'))
@@ -29,7 +30,7 @@ async function findReferenceObject(conn: oracledb.Connection, explicitOwner: str
                     WHEN object_type = 'TABLE' THEN 1 ELSE 2 END, object_type
       FETCH FIRST 1 ROWS ONLY`,
     { explicit_owner: explicitOwner, explicit_name: explicitName, local_name: localName,
-      scope_owner: scopeOwner, member_ref: memberRef ? 1 : 0, callable },
+      scope_owner: scopeOwner, member_ref: memberRef ? 1 : 0, callable, object_type: objectType },
     { outFormat: oracledb.OUT_FORMAT_OBJECT },
   );
   const object = result.rows?.[0];
@@ -59,9 +60,11 @@ async function followSynonyms(conn: oracledb.Connection, original: ReferenceObje
 }
 
 /** Resolve in the SQL namespace and follow visible local synonym targets. */
-export async function resolveObjectReference(conn: oracledb.Connection, parts: string[], scopeOwner = "") {
+export async function resolveObjectReference(conn: oracledb.Connection, parts: string[], scopeOwner = "", objectType = "") {
   const [first, second, member] = parts;
-  return followSynonyms(conn, await findReferenceObject(conn, second ? first : "", second ?? "", member ? "" : first, scopeOwner, !!second));
+  const object = await findReferenceObject(conn, second ? first : "", second ?? "", member || second && objectType ? "" : first, scopeOwner,
+    !!second && !objectType, "", objectType);
+  return objectType ? object : followSynonyms(conn, object);
 }
 
 export async function resolveRoutineReference(conn: oracledb.Connection, parts: string[], scopeOwner = "", scopePackage = "") {

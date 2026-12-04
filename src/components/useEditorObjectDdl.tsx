@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { useStudio } from "../state/store";
 import { useTabActive } from "../state/tabActivity";
@@ -14,20 +14,16 @@ export function useOpenObjectDdl(connectionId?: string, scopeOwner?: string, tra
   const { accessRole, openTab, toast } = useStudio();
   const active = useTabActive();
   const lookup = useRef(0);
-  const context = useRef({ connectionId, scopeOwner, transactionId, active });
-  context.current = { connectionId, scopeOwner, transactionId, active };
-  useEffect(() => () => { lookup.current++; }, []);
-  if (!connectionId || accessRole === "Analyst") return;
+  useLayoutEffect(() => () => { lookup.current++; }, [connectionId, scopeOwner, transactionId, active, accessRole]);
+  if (!active || !connectionId || accessRole === "Analyst") return;
 
-  return async ({ parts, text }, action = "ddl") => {
+  return async ({ parts, text, objectType }, action = "ddl") => {
     const request = ++lookup.current;
-    const current = () => lookup.current === request && context.current.active &&
-      context.current.connectionId === connectionId && context.current.scopeOwner === scopeOwner &&
-      context.current.transactionId === transactionId;
+    const current = () => lookup.current === request;
     try {
-      let object = action === "ddl" ? null : await api.resolveObject(connectionId, parts, sourcePackage?.owner ?? scopeOwner, transactionId, { scopePackage: sourcePackage?.name });
+      let object = action === "ddl" ? null : await api.resolveObject(connectionId, parts, sourcePackage?.owner ?? scopeOwner, transactionId, { routine: true, scopePackage: sourcePackage?.name });
       if (!current()) return;
-      if (!object && action !== "routine") object = await api.resolveObject(connectionId, parts, scopeOwner, transactionId);
+      if (!object && action !== "routine") object = await api.resolveObject(connectionId, parts, scopeOwner, transactionId, { objectType });
       if (!current()) return;
       if (!object) {
         toast("warning", `No visible Oracle ${action === "routine" ? "routine" : "object"} matches ${text}.`);

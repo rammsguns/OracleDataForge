@@ -6,6 +6,7 @@ export interface ObjectReference {
   text: string;
   routine?: boolean;
   offset?: number;
+  objectType?: string;
 }
 
 const identifier = String.raw`(?:"(?:[^"\r\n]|"")+"|[A-Za-z][A-Za-z0-9_$#]*)`;
@@ -32,29 +33,23 @@ const builtinsWithoutArguments = new Set(`CURRENT_DATE CURRENT_TIMESTAMP DBTIMEZ
 const contextToken = new RegExp(`${identifier}|[(),.;%]|\\S`, 'g');
 const sqlStarts = /^(?:SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|CALL|EXEC|EXECUTE|CREATE|ALTER|DROP|TRUNCATE|COMMENT|GRANT|REVOKE|LOCK|ANALYZE|FLASHBACK|EXPLAIN)$/;
 const sqlCommands = /^(?:SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|CALL)$/;
-const ddlTarget = /^(?:TABLE|VIEW|SEQUENCE|SYNONYM|INDEX|PACKAGE|FUNCTION|PROCEDURE|TRIGGER|TYPE|REFERENCES)$/;
+const ddlTarget = /^(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:NON)?EDITIONABLE\s+)?(?:UNIQUE\s+|BITMAP\s+|PUBLIC\s+|FORCE\s+)?|(?:ALTER|DROP|TRUNCATE|LOCK|ANALYZE|FLASHBACK)\s+(?:PUBLIC\s+)?|COMMENT\s+ON\s+)(MATERIALIZED\s+VIEW|TABLE|VIEW|SEQUENCE|SYNONYM|INDEX|PACKAGE|FUNCTION|PROCEDURE|TRIGGER|TYPE)(?:\s+BODY)?\s+$/i;
 const sourceHeader = new RegExp(`^(?:CREATE\\s+(?:OR\\s+REPLACE\\s+)?(?:(?:NON)?EDITIONABLE\\s+)?)?(PACKAGE|TYPE|PROCEDURE|FUNCTION|TRIGGER)\\s+(?:BODY\\s+)?(${identifier}(?:\\s*\\.\\s*${identifier})?)`, 'i');
 const closingNamePattern = new RegExp(`^\\s*(?:(${identifier})\\s*)?;`);
-const expressionStart = /^(?:[,(=+*/<>!~^|:-]|SELECT|DISTINCT|ALL|WHERE|AND|OR|NOT|ON|HAVING|WHEN|THEN|ELSE|BY|RETURN|VALUES|BEGIN|LOOP|;)$/;
+const expressionStart = /^(?:[,(=+*/<>!~^|:-]|SELECT|DISTINCT|ALL|WHERE|AND|OR|NOT|ON|HAVING|WHEN|THEN|ELSE|IF|ELSIF|WHILE|BY|RETURN|VALUES|BEGIN|LOOP|;)$/;
 const normalizeName = (name: string) => name.startsWith('"') ? name.slice(1, -1).replaceAll('""', '"') : name.toUpperCase();
 
-function referenceContext(statement: string, offset: number, end: number, plsql: boolean, parts: string[]): 'routine' | 'object' | undefined {
+function referenceContext(statement: string, offset: number, end: number, plsql: boolean, parts: string[]): 'routine' | 'object' | { objectType: string; routine?: true; publicSynonym?: true } | undefined {
   const head = statement.match(/^(?:\(\s*)*([A-Za-z][\w$#]*)/)?.[1].toUpperCase();
   if (!plsql && (!head || !sqlStarts.test(head))) return;
 
   const prefix = statement.slice(0, offset);
   const suffix = statement.slice(end);
   const header = sourceHeader.exec(statement);
-  const headerKind = header?.[1].toUpperCase();
-  const sourceName = header && normalizeName(Array.from(header[2].matchAll(identifiers)).at(-1)![0]);
-  const packageOrType = headerKind === 'PACKAGE' || headerKind === 'TYPE';
+  const scope = plsql ? scanPlsql(statement, offset) : undefined;
+  if (scope?.root.end !== undefined) return;
   const queries = [{ command: '', fromList: false }];
   let previous = '';
-  let beginDepth = 0;
-  let caseDepth = 0;
-  let localRoutine: 'declaration' | 'body' | undefined;
-  let sourceEnded = false;
-  let closingBlock = false;
 
   for (const match of prefix.matchAll(contextToken)) {
     const token = match[0].toUpperCase();
@@ -64,26 +59,6 @@ function referenceContext(statement: string, offset: number, end: number, plsql:
     else if (token === ';') {
       query.command = '';
       query.fromList = false;
-      if (closingBlock && beginDepth === 0) sourceEnded = true;
-      if (localRoutine === 'declaration') localRoutine = undefined;
-      closingBlock = false;
-    } else if (plsql && queries.length === 1 && beginDepth === 0 &&
-               (token === 'PROCEDURE' || token === 'FUNCTION') && match.index >= (header?.[0].length ?? 0)) {
-      localRoutine = 'declaration';
-    } else if (localRoutine === 'declaration' && queries.length === 1 && (token === 'IS' || token === 'AS')) {
-      localRoutine = 'body';
-    } else if (plsql && token === 'BEGIN') beginDepth++;
-    else if (token === 'CASE' && previous !== 'END') caseDepth++;
-    else if (plsql && token === 'END' && queries.length === 1) {
-      const closingName = closingNamePattern.exec(statement.slice(match.index + match[0].length));
-      if (caseDepth) caseDepth--;
-      else if (closingName && !/^(?:IF|LOOP|CASE)$/i.test(closingName[1] ?? '')) {
-        const wasInBody = beginDepth > 0;
-        if (beginDepth > 0) beginDepth--;
-        const closesNamedSource = closingName[1] && normalizeName(closingName[1]) === sourceName;
-        closingBlock = !localRoutine || Boolean(closesNamedSource) || (packageOrType && !wasInBody);
-        if (beginDepth === 0) localRoutine = undefined;
-      }
     } else if (sqlCommands.test(token) && previous !== 'FOR' && previous !== '.') {
       query.command = token;
       query.fromList = false;
@@ -94,7 +69,12 @@ function referenceContext(statement: string, offset: number, end: number, plsql:
     }
     previous = token;
   }
-  if (sourceEnded) return;
+  const expected = ddlTarget.exec(prefix)?.[1].toUpperCase().replace(/\s+/g, ' ');
+  if (expected) {
+    if (plsql && /^(?:PROCEDURE|FUNCTION)$/.test(previous)) return { objectType: expected, routine: true };
+    if (expected === 'SYNONYM' && /\bPUBLIC\s+SYNONYM\s+$/i.test(prefix)) return { objectType: expected, publicSynonym: true };
+    return { objectType: expected };
+  }
   if ((plsql && /^(?:PROCEDURE|FUNCTION)$/.test(previous)) || previous === 'CALL' ||
       (/^EXEC(?:UTE)?$/.test(head ?? '') && previous === head)) return 'routine';
 
@@ -105,14 +85,14 @@ function referenceContext(statement: string, offset: number, end: number, plsql:
       (command === 'INSERT' && /^(?:INTO|INSERT)$/.test(previous)) ||
       (command === 'MERGE' && /^(?:INTO|USING)$/.test(previous))) return 'object';
 
-  if (ddlTarget.test(previous) && /^(?:CREATE|ALTER|DROP|TRUNCATE|COMMENT|LOCK|ANALYZE|FLASHBACK)$/.test(head ?? '')) return 'object';
+  if (previous === 'REFERENCES' && head === 'CREATE') return 'object';
   if (previous === 'ON' && /^(?:GRANT|REVOKE)$/.test(head ?? '')) return 'object';
   if (header && offset === header[0].length - header[2].length) return 'object';
 
   if (plsql && (parts.length > 1 ? /^\s*%\s*(?:TYPE|ROWTYPE)\b/i : /^\s*%\s*ROWTYPE\b/i).test(suffix)) return 'object';
   if (parts.length > 1 && /^(?:NEXTVAL|CURRVAL)$/i.test(parts.at(-1)!) && (command || plsql)) return 'object';
   if (/^\s*\(/.test(suffix) && (plsql || queries.some(query => query.command)) && expressionStart.test(previous)) return 'routine';
-  if (plsql && beginDepth > 0 && /^(?:BEGIN|THEN|ELSE|LOOP|;)$/i.test(previous) && /^\s*;/.test(suffix)) return 'routine';
+  if (scope?.current.started && /^(?:BEGIN|THEN|ELSE|LOOP|;)$/i.test(previous) && /^\s*;/.test(suffix)) return 'routine';
 }
 
 /** Oracle folds unquoted identifiers to uppercase and uses quoted names exactly as typed. */
@@ -144,37 +124,113 @@ export function objectReferenceAt(sql: string, offset: number, worksheet: boolea
     if (!kind) return;
     const anchoredColumn = plsql && /^\s*%\s*TYPE\b/i.test(code.slice(end));
     if (names.length > 1 && (anchoredColumn || /^(?:NEXTVAL|CURRVAL)$/i.test(parts.at(-1)![0]))) names.pop();
-    return { parts: names, text: sql.slice(start, end), ...(kind === 'routine' ? { routine: true, offset: start } : {}) };
+    const target = typeof kind === 'object' ? kind : undefined;
+    if (target?.publicSynonym && names.length === 1) names.unshift('PUBLIC');
+    return { parts: names, text: sql.slice(start, end),
+      ...(kind === 'routine' || target?.routine ? { routine: true, offset: start } : {}),
+      ...(target && { objectType: target.objectType }) };
   }
 }
 
 const declarationName = new RegExp(`^\\s+(${identifier}(?:\\s*\\.\\s*${identifier})?)`);
 
-/** Find a routine declaration, preferring its implementation to a forward declaration. */
-function findRoutineSource(code: string, matches: (names: string[], start: number) => boolean, allowDeclaration: boolean) {
-  let declaration: number | undefined;
-  for (const token of code.matchAll(contextToken)) {
-    if (!/^(?:PROCEDURE|FUNCTION)$/i.test(token[0])) continue;
-    const after = token.index + token[0].length;
-    const match = declarationName.exec(code.slice(after));
-    if (!match) continue;
-    const offset = after + match[0].length - match[1].length;
-    const names = Array.from(match[1].matchAll(identifiers), ([name]) => normalizeName(name));
-    if (!matches(names, offset)) continue;
-    declaration ??= offset;
-    let depth = 0;
-    for (const [next] of code.slice(after + match[0].length).matchAll(contextToken)) {
-      if (next === '(') depth++;
-      else if (next === ')') depth--;
-      else if (!depth && /^(?:IS|AS)$/i.test(next)) return offset;
-      else if (!depth && next === ';') break;
+interface PlsqlScope {
+  parent?: PlsqlScope;
+  start: number;
+  end?: number;
+  started: boolean;
+  routines: RoutineDeclaration[];
+  standalone?: boolean;
+}
+
+interface RoutineDeclaration {
+  names: string[];
+  offset: number;
+  implemented: boolean;
+  standalone: boolean;
+}
+
+/** Track declarations and executable blocks together so lookup and hit-testing use the same scope boundaries. */
+function scanPlsql(code: string, stop = code.length) {
+  const root: PlsqlScope = { start: 0, started: false, routines: [] };
+  const scopes = [root];
+  let current = root;
+  const header = sourceHeader.exec(code);
+  const standaloneOffset = header && /^(?:FUNCTION|PROCEDURE)$/i.test(header[1]) ? header[0].length - header[2].length : -1;
+  let parens = 0;
+  let cases = 0;
+  let skipTo = 0;
+  let previous = '';
+  const push = (start: number, started: boolean, standalone = false) => {
+    current = { parent: current, start, started, routines: [], standalone };
+    scopes.push(current);
+  };
+  for (const match of code.matchAll(contextToken)) {
+    const start = match.index;
+    if (start >= stop) break;
+    if (start < skipTo) continue;
+    const token = match[0].toUpperCase();
+    const after = start + match[0].length;
+    if (token === '(') parens++;
+    else if (token === ')') parens = Math.max(0, parens - 1);
+    else if (token === 'CASE' && previous !== 'END') cases++;
+    else if (!parens && !current.started && /^(?:PROCEDURE|FUNCTION)$/.test(token)) {
+      const name = declarationName.exec(code.slice(after));
+      if (name) {
+        const at = after + name[0].length;
+        const offset = at - name[1].length;
+        const names = Array.from(name[1].matchAll(identifiers), ([part]) => normalizeName(part));
+        let depth = 0;
+        for (const item of code.slice(at).matchAll(contextToken)) {
+          if (item[0] === '(') depth++;
+          else if (item[0] === ')') depth--;
+          else if (!depth && /^(?:IS|AS|;)$/i.test(item[0])) {
+            const ending = at + item.index + item[0].length;
+            const implemented = item[0] !== ';';
+            const standalone = offset === standaloneOffset;
+            current.routines.push({ names, offset, implemented, standalone });
+            skipTo = ending;
+            if (implemented && ending <= stop) {
+              const external = /^\s*LANGUAGE\b[^;]*;/i.exec(code.slice(ending));
+              if (external) {
+                skipTo += external[0].length;
+                if (standalone && skipTo <= stop) root.end = skipTo;
+              } else push(ending, false, standalone);
+            }
+            break;
+          }
+        }
+      }
+    } else if (!parens && token === 'DECLARE' && current.started) push(start, false);
+    else if (!parens && token === 'BEGIN') {
+      if (current.started) push(start, true);
+      else current.started = true;
+    } else if (token === 'END') {
+      if (cases) cases--;
+      else if (!parens) {
+        const closing = closingNamePattern.exec(code.slice(after));
+        const end = closing && after + closing[0].length;
+        if (closing && end && end <= stop && !/^(?:IF|LOOP|CASE)$/i.test(closing[1] ?? '')) {
+          current.end = end;
+          skipTo = end;
+          if (current.standalone) root.end = end;
+          if (current.parent) current = current.parent;
+        }
+      }
     }
+    if (root.end !== undefined) break;
+    previous = token;
   }
-  return allowDeclaration ? declaration : undefined;
+  return { root, current, scopes };
 }
 
 export function packageRoutineOffset(source: string, member: string) {
-  return findRoutineSource(maskWorksheetSql(source, true, false, true), names => names.length === 1 && names[0] === member, true);
+  const masked = maskWorksheetSql(source, true, false, true);
+  const code = masked.trimStart();
+  const { root } = scanPlsql(code);
+  const matching = root.routines.filter(routine => routine.names.length === 1 && routine.names[0] === member);
+  const routine = matching.find(item => item.implemented) ?? matching[0];
+  if (routine) return masked.length - code.length + routine.offset;
 }
 
 export function localRoutineOffset(source: string, reference: ObjectReference, worksheet: boolean) {
@@ -190,15 +246,24 @@ export function localRoutineOffset(source: string, reference: ObjectReference, w
     const header = sourceHeader.exec(text);
     const unit = header ? Array.from(header[2].matchAll(identifiers), ([name]) => normalizeName(name)) : [];
     const packageUnit = header?.[1].toUpperCase() === 'PACKAGE';
-    const topRoutine = /^(?:PROCEDURE|FUNCTION)$/i.test(header?.[1] ?? '');
-    const at = findRoutineSource(text, (names, offset) => {
-      if (names.at(-1) !== member) return false;
-      if (topRoutine && header && offset === header[0].length - header[2].length) {
-        return !owner && (!qualifier || unit[0] === qualifier && unit.length === 2);
+    if (!header && (range !== call || !isWorksheetPlsql(text))) continue;
+    const { root, scopes: declarations } = scanPlsql(text);
+    const callOffset = reference.offset - range.start;
+    let scope: PlsqlScope | undefined = !qualifier && range === call
+      ? declarations.reverse().find(item => item.start <= callOffset && (item.end === undefined || callOffset < item.end)) : root;
+    for (; scope; scope = scope.parent) {
+      const matching = scope.routines.filter(routine => {
+        if (routine.names.at(-1) !== member) return false;
+        if (routine.standalone) return !owner && (!qualifier || unit.length === 2 && unit[0] === qualifier);
+        if (!qualifier) return range === call && routine.names.length === 1;
+        return packageUnit && scope === root && qualifier === unit.at(-1) && (!owner || unit.length === 2 && owner === unit[0]);
+      });
+      if (scope !== root || !packageUnit && range === call) {
+        if (!matching.some(routine => routine.offset <= callOffset)) continue;
       }
-      if (!qualifier) return range === call && names.length === 1;
-      return packageUnit && qualifier === unit.at(-1) && (!owner || unit.length === 2 && owner === unit[0]);
-    }, false);
-    if (at !== undefined) return range.start + at;
+      const implementation = matching.find(routine => routine.implemented);
+      if (implementation) return range.start + implementation.offset;
+      if (matching.length && scope !== root) return;
+    }
   }
 }

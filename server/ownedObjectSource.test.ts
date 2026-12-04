@@ -1,7 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type oracledb from "oracledb";
-import { resolveRoutineReference } from "./ownedObjectSource.ts";
+import { resolveObjectReference, resolveRoutineReference } from "./ownedObjectSource.ts";
+
+test("object resolution binds the requested type and retains exact owner qualification", async () => {
+  const conn = {
+    async execute(sql: string, binds: Record<string, string>) {
+      assert.match(sql, /object_type = :object_type/);
+      assert.equal(binds.explicit_owner, "APP");
+      assert.equal(binds.explicit_name, "ORDER_LOG");
+      assert.equal(binds.local_name, "");
+      assert.equal(binds.object_type, "INDEX");
+      return { rows: [{ OWNER: "APP", OBJECT_NAME: "ORDER_LOG", OBJECT_TYPE: "INDEX" }] };
+    },
+  } as unknown as oracledb.Connection;
+  assert.deepEqual(await resolveObjectReference(conn, ["APP", "ORDER_LOG"], "", "INDEX"),
+    { owner: "APP", name: "ORDER_LOG", type: "INDEX" });
+});
 
 test("routine lookup verifies cross-schema package members and keeps standalone routines distinct", async () => {
   const objects = [

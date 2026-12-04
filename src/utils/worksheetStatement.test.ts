@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { localRoutineOffset, objectReferenceAt } from './objectReference';
+import { localRoutineOffset, objectReferenceAt, packageRoutineOffset } from './objectReference';
 import { isServerOutputOn, isWorksheetClientDirective, worksheetStatement, worksheetStatements, statementRanges } from './worksheetStatement';
 
 test('object navigation recognizes Oracle identifiers and skips comments, literals, binds and database links', () => {
@@ -106,6 +106,49 @@ test('routine references in worksheet scripts recognize qualified calls and loca
   const score = at('score_item');
   assert.equal(score.routine, true);
   assert.equal(localRoutineOffset(sql, score, true), undefined);
+});
+
+test('DDL targets preserve the Oracle object type for same-named objects', () => {
+  for (const [sql, type] of [
+    ['DROP INDEX app.order_log', 'INDEX'], ['ALTER TABLE app.order_log MOVE', 'TABLE'],
+    ['COMMENT ON MATERIALIZED VIEW app.order_log IS NULL', 'MATERIALIZED VIEW'],
+    ['ALTER PACKAGE app.order_log COMPILE BODY', 'PACKAGE'],
+  ]) {
+    const reference = objectReferenceAt(sql, sql.indexOf('order_log') + 1, true);
+    assert.deepEqual(reference?.parts, ['APP', 'ORDER_LOG']);
+    assert.equal(reference?.objectType, type);
+  }
+});
+
+test('qualified routines are recognized inside PL/SQL control-flow conditions', () => {
+  const sql = 'BEGIN IF app.is_ready(1) THEN NULL; ELSIF app.retry(1) THEN NULL; END IF; WHILE app.has_work(1) LOOP NULL; END LOOP; END;';
+  for (const name of ['is_ready', 'retry', 'has_work']) {
+    const reference = objectReferenceAt(sql, sql.indexOf(name) + 1, true);
+    assert.equal(reference?.routine, true);
+    assert.deepEqual(reference?.parts, ['APP', name.toUpperCase()]);
+  }
+});
+
+test('routine navigation respects nested declarations and remains active in later package members', () => {
+  const sql = [
+    '-- package header', 'PACKAGE BODY jobs AS',
+    'PROCEDURE wrapper IS',
+    '  PROCEDURE run_job IS BEGIN NULL; END run_job;',
+    '  PROCEDURE private_helper IS BEGIN NULL; END;',
+    '  BEGIN run_job(); END wrapper;',
+    'PROCEDURE run_job IS BEGIN NULL; END;',
+    'PROCEDURE notify IS BEGIN jobs.run_job(); private_helper(); app.send_notice(); END;',
+    'END jobs;', 'app.outside_body();',
+  ].join('\n');
+  const at = (name: string) => objectReferenceAt(sql, sql.indexOf(name) + 1, false)!;
+  const packageMember = sql.lastIndexOf('PROCEDURE run_job') + 'PROCEDURE '.length;
+  assert.equal(packageRoutineOffset(sql, 'RUN_JOB'), packageMember);
+  assert.equal(packageRoutineOffset(sql, 'PRIVATE_HELPER'), undefined);
+  assert.equal(localRoutineOffset(sql, at('run_job()'), false), sql.indexOf('run_job IS'));
+  assert.equal(localRoutineOffset(sql, at('jobs.run_job()'), false), packageMember);
+  assert.equal(localRoutineOffset(sql, at('private_helper()'), false), undefined);
+  assert.equal(at('send_notice').routine, true);
+  assert.equal(at('outside_body'), undefined);
 });
 
 test('SHOW USER is executed separately from grants with or without a semicolon', () => {

@@ -98,7 +98,7 @@ function LiveObjectEditor({ connId, object, tabId, owner, objectType, routineSou
   const conn = s.connections.find((c) => c.id === connId);
   const [src, setSrc] = useState<ObjectSource | null>(null);
   const { toast } = s;
-  const openObjectDdl = useOpenObjectDdl(connId, owner, undefined, src?.type === "PACKAGE" ? {
+  const openObjectDdl = useOpenObjectDdl(s.activeTabId === tabId ? connId : undefined, owner, undefined, src?.type === "PACKAGE" ? {
     name: src.name, owner: owner ?? src.owner ?? conn?.user?.toUpperCase(), payload: s.tabs?.find(tab => tab.id === tabId)?.payload,
   } : undefined);
   const [fetchErr, setFetchErr] = useState<string | null>(null);
