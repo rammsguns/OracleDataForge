@@ -6,6 +6,13 @@ export const CODE_INDENT_WIDTH = 2;
 export const CODE_INDENT = " ".repeat(CODE_INDENT_WIDTH);
 export const CODE_INDENT_HINT = "Tab to indent, Shift+Tab to outdent, Escape then Tab to move focus";
 
+/** Preserve the current indentation and indent once more after a PL/SQL block opener. */
+export function plsqlNewline(line: string) {
+  const indent = line.match(/^\s*/)?.[0] ?? "";
+  const opensBlock = /\b(then|loop|begin|declare|is|as|else)\s*$/i.test(line);
+  return "\n" + indent + (opensBlock ? CODE_INDENT : "");
+}
+
 function changeIndent(value: string, start: number, end: number, outdent: boolean) {
   const firstLine = start === 0 ? 0 : value.lastIndexOf("\n", start - 1) + 1;
   if (!outdent && start === end) {

@@ -392,6 +392,7 @@ for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]]
     const preview = host.querySelector('[aria-label="Folded code"]')!;
     const view = EditorView.findFromDOM(preview.querySelector(".cm-editor") as unknown as HTMLElement)!;
     assert.ok(view);
+    assert.ok(editor.closest("[inert]"));
     assert.equal(view.contentDOM.contentEditable, "true");
     assert.equal(foldedRanges(view.state).size, 1);
     assert.match(preview.textContent, /IN \(… 1 line …/);
@@ -465,6 +466,7 @@ for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]]
     const expand = [...host.querySelectorAll("button")].find(item => item.textContent === "Expand all")!;
     await act(async () => expand.click());
     assert.equal(host.querySelector('[aria-label="Folded code"]'), null);
+    assert.equal(editor.closest("[inert]"), null);
     assert.equal(editor.value, added);
     assert.equal(browser.document.activeElement, editor);
   });
@@ -474,6 +476,44 @@ test("consecutive CTEs remain foldable when their closing and opening share a li
   const source = "WITH a AS (\n  SELECT 1 FROM dual\n), b AS (\n  SELECT 2 FROM dual\n) SELECT * FROM a;";
   const ranges = [...sqlFoldRanges(source, true).values()].map(range => [range.firstLine, range.lastLine]);
   assert.deepEqual(ranges, [[0, 2], [2, 4]]);
+});
+
+test("PL/SQL Find and Enter follow the caret while another block is folded", async t => {
+  const host = browser.document.createElement("div");
+  browser.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  const source = "BEGIN\n  NULL;\nEND;\n  IF flag THEN\n    flag := 1;\n  END IF;\n  flag := 2;";
+  let written = source;
+  function ControlledEditor() {
+    const [value, setValue] = useState(source);
+    return <CodeEditor value={value} onChange={next => { written = next; setValue(next); }} />;
+  }
+  await act(async () => root.render(<ControlledEditor />));
+  const collapse = host.querySelector<InstanceType<typeof browser.HTMLButtonElement>>('[aria-label="Collapse BEGIN/END block, lines 1–3"]')!;
+  await act(async () => collapse.click());
+  const view = EditorView.findFromDOM(host.querySelector(".cm-editor") as unknown as HTMLElement)!;
+  const find = host.querySelector('[aria-label="Find text"]')!;
+  const pressEnter = (element: EventTarget) => act(async () => {
+    element.dispatchEvent(new browser.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as KeyboardEvent);
+  });
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, "value")!.set!.call(find, "flag");
+    find.dispatchEvent(new browser.Event("input", { bubbles: true }));
+  });
+  await pressEnter(find as unknown as EventTarget);
+  assert.equal(view.state.selection.main.from, source.indexOf("flag"));
+  await act(async () => view.dispatch({ selection: { anchor: source.indexOf("flag := 1") + 1 } }));
+  assert.match(host.textContent, /2 of 3/);
+  await pressEnter(find as unknown as EventTarget);
+  assert.equal(view.state.selection.main.from, source.lastIndexOf("flag"));
+
+  const end = source.indexOf("THEN") + "THEN".length;
+  await act(async () => view.dispatch({ selection: { anchor: end } }));
+  await pressEnter(view.contentDOM);
+  assert.equal(written, source.slice(0, end) + "\n    " + source.slice(end));
+  assert.equal(view.state.selection.main.from, end + 5);
+  assert.equal(foldedRanges(view.state).size, 1);
 });
 
 for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]] as const) {
@@ -598,6 +638,10 @@ for (const [name, Editor] of [["Worksheet", TestEditor], ["PL/SQL", CodeEditor]]
     assert.equal(view(), undefined);
     await render(first, source.replaceAll("\n", "\r\n"));
     assert.deepEqual(ranges(), both);
+    assert.equal(view()!.state.selection.main.anchor, firstSelection.anchor);
+    assert.equal(view()!.state.selection.main.head, firstSelection.head);
+    assert.equal(view()!.scrollDOM.scrollTop, 22);
+    assert.equal(view()!.scrollDOM.scrollLeft, 36);
     await act(async () => view()!.dispatch({ effects: unfoldEffect.of(outer) }));
     assert.deepEqual(ranges(), nested);
 

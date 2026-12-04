@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { lazy, Suspense, useLayoutEffect, useMemo, useState, type ComponentProps, type RefObject } from "react";
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
 import { sqlFoldRanges, sqlSourceLines, type SqlFoldRange } from "../utils/sqlFolding";
 import { readFoldViewport, readSqlFolds, saveFoldViewport, saveSqlFolds, type FoldSpan, type FoldViewport } from "../utils/sqlFoldPreferences";
 import { sqlTextOffsets } from "../utils/sqlReading";
@@ -78,8 +78,9 @@ export function useSqlFolding({
     else if (session) setSession(undefined);
   }, [current, saved, session, storageKey]);
   const [guideWindow, setGuideWindow] = useState({ from: 0, to: 60 });
-  const remember = (nextSource: string, spans: FoldSpan[], updateFile = true) =>
-    saveSqlFolds(storageKey, nextSource, spans, updateFile ? fileName : undefined);
+  const returnFocus = useRef(false);
+  const remember = (nextSource: string, spans: FoldSpan[], updateFile = true, viewport?: FoldViewport) =>
+    saveSqlFolds(storageKey, nextSource, spans, updateFile ? fileName : undefined, viewport);
 
   const syncGuides = (ta: HTMLTextAreaElement) => {
     const from = Math.max(0, Math.floor((ta.scrollTop - TOP) / (lineHeight * OVERSCAN)) * OVERSCAN);
@@ -87,14 +88,16 @@ export function useSqlFolding({
     setGuideWindow(previous => previous.from === from && previous.to === to ? previous : { from, to });
   };
 
-  const expandAll = () => {
+  const resume = () => {
     if (!active) return;
+    returnFocus.current = true;
     remember(source, []);
     setSession({ key: storageKey, spans: [], focus: false, entry: INITIAL_VIEWPORT });
   };
 
-  const resume = () => {
-    expandAll();
+  useLayoutEffect(() => {
+    if (active || !returnFocus.current) return;
+    returnFocus.current = false;
     const ta = textarea.current;
     if (!ta) return;
     ta.focus();
@@ -103,7 +106,7 @@ export function useSqlFolding({
     if (top < ta.scrollTop || top + lineHeight > ta.scrollTop + ta.clientHeight) {
       ta.scrollTop = Math.max(0, top - ta.clientHeight / 2);
     }
-  };
+  }, [active, lineHeight, textarea]);
 
   const collapse = (range: SqlFoldRange) => {
     const ta = textarea.current;
@@ -117,7 +120,7 @@ export function useSqlFolding({
     const { toCaretOffset } = sqlTextOffsets(source);
     const span = { from: toCaretOffset(range.start), to: toCaretOffset(lines[range.lastLine].start) - 1 };
     if (span.from >= span.to) return;
-    remember(source, [span]);
+    remember(source, [span], true, entry);
     setSession({ key: storageKey, spans: [span], focus: true, entry });
   };
 

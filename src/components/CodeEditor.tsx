@@ -1,7 +1,7 @@
 import HorizontalScrollbar from "./HorizontalScrollbar";
 import { useCodeCompletion } from "./useCodeCompletion";
 import { useEditorUndo } from "./useEditorUndo";
-import { CODE_INDENT, CODE_INDENT_HINT, CODE_INDENT_WIDTH, useEditorIndentation } from "./useEditorIndentation";
+import { CODE_INDENT_HINT, CODE_INDENT_WIDTH, plsqlNewline, useEditorIndentation } from "./useEditorIndentation";
 import { useEditorTools } from "./EditorTools";
 import { useSqlReading } from "./useSqlReading";
 import { FoldedSqlEditor, SqlFoldToggle, useSqlFolding } from "./SqlFolding";
@@ -43,9 +43,6 @@ export interface CodeEditorHandle {
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Lines ending in these open a block — Enter indents one level deeper. */
-const OPENS_BLOCK = /\b(then|loop|begin|declare|is|as|else)\s*$/i;
 
 /** Editable PL/SQL/SQL editor: gutter, syntax highlight, auto-indent, find & replace,
  *  and imperative goTo() so compilation errors can jump to their line/column. */
@@ -291,10 +288,7 @@ const CodeEditor = forwardRef<
 
   /** Re-derive which hit the caret is on whenever the selection moves outside of `doFind`
    *  (a click, an arrow key) so "3 of 12" keeps describing where the caret actually is. */
-  const syncActiveFromCaret = () => {
-    const ta = taRef.current;
-    if (!ta) return;
-    const s = reading.toSourceOffset(ta.selectionStart);
+  const syncActiveFromCaret = (s: number) => {
     // Exclusive end bound: a caret sitting right after a hit (e.g. having arrowed past it)
     // is not "on" it. `s === m.start` is kept alongside so a zero-width match (an empty
     // regex hit, where start === end) still counts as active for a caret placed on it.
@@ -380,10 +374,8 @@ const CodeEditor = forwardRef<
       e.preventDefault();
       const s = ta.selectionStart;
       const lineStart = value.lastIndexOf("\n", s - 1) + 1;
-      const line = value.slice(lineStart, s);
-      let indent = line.match(/^\s*/)?.[0] ?? "";
-      if (OPENS_BLOCK.test(line.trimEnd())) indent += CODE_INDENT;
-      insertAt("\n" + indent, s, ta.selectionEnd, s + 1 + indent.length);
+      const newline = plsqlNewline(value.slice(lineStart, s));
+      insertAt(newline, s, ta.selectionEnd, s + newline.length);
     }
   };
 
@@ -515,7 +507,7 @@ const CodeEditor = forwardRef<
         })}
       </div>
 
-      <div className="relative flex-1 min-w-0" style={folding.active ? { opacity: 0, pointerEvents: "none" } : undefined}>
+      <div className="relative flex-1 min-w-0" inert={folding.active} style={folding.active ? { opacity: 0, pointerEvents: "none" } : undefined}>
         {/* highlight layer */}
         {!folding.active && <pre ref={preRef} aria-hidden className="absolute inset-0 overflow-hidden m-0 pointer-events-none text-ink" style={{ ...sharedStyle, color: 'var(--editor-fg, var(--ink))' }}>
           {reading.lineHighlight}
@@ -551,7 +543,11 @@ const CodeEditor = forwardRef<
           onFocus={e => reading.syncCaret(e.currentTarget)}
           onClick={e => { completion.inputProps.onClick(); reading.syncCaret(e.currentTarget); }}
           onBlur={() => { completion.inputProps.onBlur(); indentation.onBlur(); }}
-          onSelect={e => { reading.syncCaret(e.currentTarget); undoHistory.syncSelection(); syncActiveFromCaret(); }}
+          onSelect={e => {
+            reading.syncCaret(e.currentTarget);
+            undoHistory.syncSelection();
+            syncActiveFromCaret(reading.toSourceOffset(e.currentTarget.selectionStart));
+          }}
           onScroll={() => { syncScroll(); completion.close(); }}
           wrap="off"
           spellCheck={false}
@@ -571,11 +567,12 @@ const CodeEditor = forwardRef<
           undoHistory.syncRange(previous.from, previous.to);
           undoHistory.recordChange(next, { discrete: true, selectionStart: selection.from, selectionEnd: selection.to });
         }}
-        onSelection={({ anchor, head }) => {
+        onSelection={({ anchor, head, sourceStart }) => {
           const ta = taRef.current;
           if (ta) ta.setSelectionRange(Math.min(anchor, head), Math.max(anchor, head), head < anchor ? "backward" : "forward");
           reading.syncCaret();
           undoHistory.syncRange(Math.min(anchor, head), Math.max(anchor, head));
+          syncActiveFromCaret(sourceStart);
         }}
         onUnfoldLast={folding.resume}
         onKeyDown={event => { if (!undoHistory.onKeyDown(event)) handleEditorShortcut(event); }} />}

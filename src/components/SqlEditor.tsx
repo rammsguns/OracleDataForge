@@ -335,7 +335,7 @@ export default function SqlEditor({
         })}
       </div>
 
-      <div className="relative flex-1 min-w-0" style={folding.active ? { opacity: 0, pointerEvents: "none" } : undefined}>
+      <div className="relative flex-1 min-w-0" inert={folding.active} style={folding.active ? { opacity: 0, pointerEvents: "none" } : undefined}>
         {possibleDenseMarks && <span ref={measureRef} aria-hidden className="invisible absolute pointer-events-none"
           style={{ fontFamily: sharedStyle.fontFamily, fontSize: sharedStyle.fontSize }}>0000000000000000</span>}
         {/* highlight layer */}

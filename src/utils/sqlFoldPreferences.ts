@@ -15,6 +15,7 @@ export interface FoldViewport {
 interface FoldPreference {
   sourceId: string;
   spans: FoldSpan[];
+  viewport?: FoldViewport;
 }
 
 // Keep fold preferences separate from source storage. The length and fingerprint keep
@@ -31,7 +32,6 @@ export const plsqlFoldKey = (identity: string) => JSON.stringify(["plsql", ident
 
 const fileFoldKey = (fileName: string) => JSON.stringify(["sql-file", fileName]);
 const memory = new Map<string, FoldPreference[]>();
-const viewports = new Map<string, { sourceId: string; viewport: FoldViewport }>();
 
 function load(key: string): FoldPreference[] {
   const cached = memory.get(key);
@@ -60,11 +60,11 @@ export function readSqlFolds(key: string | undefined, source: string, fileName?:
   );
 }
 
-export function saveSqlFolds(key: string | undefined, source: string, spans: FoldSpan[], fileName?: string) {
+export function saveSqlFolds(key: string | undefined, source: string, spans: FoldSpan[], fileName?: string, viewport?: FoldViewport) {
   if (!key) return;
   const sourceId = fingerprint(source);
   const preference = { sourceId, spans };
-  store(key, [preference]);
+  store(key, [{ ...preference, viewport: spans.length ? viewport : undefined }]);
   if (fileName) {
     const fileKey = fileFoldKey(fileName);
     const previous = load(fileKey).filter(entry => entry?.sourceId !== sourceId);
@@ -74,25 +74,25 @@ export function saveSqlFolds(key: string | undefined, source: string, spans: Fol
 }
 
 export function readFoldViewport(key: string | undefined, source: string) {
-  const saved = key ? viewports.get(key) : undefined;
-  return saved?.sourceId === fingerprint(source) ? saved.viewport : undefined;
+  if (!key) return;
+  const sourceId = fingerprint(source);
+  const length = Number(sourceId.slice(0, sourceId.indexOf(":")));
+  const viewport = load(key).find(entry => entry?.sourceId === sourceId)?.viewport;
+  if (viewport && [viewport.anchor, viewport.head].every(offset => Number.isInteger(offset) && offset >= 0 && offset <= length)
+    && [viewport.top, viewport.left].every(offset => Number.isFinite(offset) && offset >= 0)) return viewport;
 }
 
 export function saveFoldViewport(key: string | undefined, source: string, viewport: FoldViewport) {
   if (!key) return;
   const sourceId = fingerprint(source);
   // A worksheet's close handler can remove its preferences before the editor unmounts.
-  if (!load(key).some(entry => entry?.sourceId === sourceId && entry.spans?.length)) return;
-  viewports.delete(key);
-  viewports.set(key, { sourceId, viewport });
-  const oldest = viewports.keys().next().value;
-  if (viewports.size > 64 && oldest) viewports.delete(oldest);
+  const existing = load(key).find(entry => entry?.sourceId === sourceId && entry.spans?.length);
+  if (existing) store(key, [{ ...existing, viewport }]);
 }
 
 export function forgetWorksheetFolds(tabId: string) {
   const key = worksheetFoldKey(tabId);
   memory.delete(key);
-  viewports.delete(key);
   try { localStorage.removeItem(STORAGE_PREFIX + key); }
   catch { /* A closed tab can still be removed with browser storage disabled. */ }
 }

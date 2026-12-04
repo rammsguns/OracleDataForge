@@ -8,7 +8,7 @@ import { sqlFoldRanges, sqlSourceLines, type SqlFoldRange } from "../utils/sqlFo
 import { indexSqlReading, sqlParenthesisMarks, sqlTextOffsets } from "../utils/sqlReading";
 import type { FoldSpan, FoldViewport } from "../utils/sqlFoldPreferences";
 import { completionPlacement, useCompletion } from "./useCodeCompletion";
-import { CODE_INDENT, CODE_INDENT_WIDTH } from "./useEditorIndentation";
+import { CODE_INDENT, CODE_INDENT_WIDTH, plsqlNewline } from "./useEditorIndentation";
 
 export interface FoldedSqlControl {
   select: (start: number, end: number, focus?: boolean) => boolean;
@@ -30,7 +30,7 @@ interface Props {
   ariaLabel: string;
   initialFolds: FoldSpan[];
   focusOnMount: boolean;
-  onFoldChange: (source: string, spans: FoldSpan[], updateFile: boolean) => void;
+  onFoldChange: (source: string, spans: FoldSpan[], updateFile: boolean, viewport: FoldViewport) => void;
   entry: FoldViewport;
   onUnmount: (source: string, viewport: FoldViewport) => void;
   control: RefObject<FoldedSqlControl | null>;
@@ -43,6 +43,11 @@ interface Props {
   onDoubleClick?: (start: number, end: number) => void;
   onUnfoldLast: () => void;
   onKeyDown: KeyboardEventHandler<HTMLDivElement>;
+}
+
+function editorViewport(view: EditorView): FoldViewport {
+  const { anchor, head } = view.state.selection.main;
+  return { anchor, head, top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft };
 }
 
 function foldSpan(state: EditorState, range: SqlFoldRange) {
@@ -177,6 +182,18 @@ const foldedKeys = keymap.of([
   ...defaultKeymap.filter(binding => binding.key !== "Mod-Enter"),
 ]);
 
+function insertPlsqlNewline(view: EditorView) {
+  const { state } = view;
+  if (state.readOnly) return false;
+  const from = state.selection.main.from;
+  const line = state.doc.lineAt(from);
+  const text = plsqlNewline(state.sliceDoc(line.from, from));
+  view.dispatch(state.replaceSelection(text), { scrollIntoView: true, userEvent: "input.indent" });
+  return true;
+}
+
+const plsqlEnter = keymap.of([{ key: "Enter", run: insertPlsqlNewline, shift: insertPlsqlNewline }]);
+
 const editorTheme = EditorView.theme({
   "&": { height: "100%", backgroundColor: "var(--editor-bg, var(--panel2))", color: "var(--editor-fg, var(--ink))" },
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "var(--folded-line-height)" },
@@ -240,10 +257,11 @@ export default function FoldedSqlEditor(props: Props) {
     const ownerWindow = host.current.ownerDocument.defaultView ?? window;
     let completionFrame = 0;
     const foldRanges = new WeakMap<EditorState["doc"], Map<number, SqlFoldRange>>();
-    const remember = (current: EditorState, updateFile = true) => {
+    const remember = (view: EditorView, updateFile = true) => {
+      const current = view.state;
       const spans: FoldSpan[] = [];
       foldedRanges(current).between(0, current.doc.length, (from, to) => { spans.push({ from, to }); });
-      latest.current.onFoldChange(current.doc.toString(), spans, updateFile);
+      latest.current.onFoldChange(current.doc.toString(), spans, updateFile, editorViewport(view));
     };
     const state = EditorState.create({
       doc: initial.value,
@@ -267,6 +285,7 @@ export default function FoldedSqlEditor(props: Props) {
             latest.current.onDoubleClick?.(offsets.toSourceOffset(from), offsets.toSourceOffset(to));
           },
         })),
+        initial.worksheet ? [] : plsqlEnter,
         foldedKeys, protectFolds, highlightActiveLine(), highlightActiveLineGutter(),
         markConfig.current.of(marks.of({ source: initial.value, paint: initial.paintMarks })), paintVisibleMarks,
         parentheses.compute(["doc"], current => indexSqlReading(current.doc.toString(), !!initial.worksheet)),
@@ -318,7 +337,7 @@ export default function FoldedSqlEditor(props: Props) {
           }
           const previousFolds = foldedRanges(update.startState);
           const nextFolds = foldedRanges(update.state);
-          if (update.docChanged || previousFolds !== nextFolds) remember(update.state);
+          if (update.docChanged || previousFolds !== nextFolds) remember(update.view);
           if (previousFolds.size && !nextFolds.size && !update.docChanged) {
             latest.current.onUnfoldLast();
           }
@@ -361,14 +380,11 @@ export default function FoldedSqlEditor(props: Props) {
     view.scrollDOM.scrollTop = initial.entry.top;
     view.scrollDOM.scrollLeft = initial.entry.left;
     if (initial.focusOnMount) view.focus();
-    remember(view.state, false);
+    remember(view, false);
     reportSelection(view);
     return () => {
       ownerWindow.cancelAnimationFrame(completionFrame);
-      const { anchor, head } = view.state.selection.main;
-      if (foldedRanges(view.state).size) initial.onUnmount(raw.current, {
-        anchor, head, top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft,
-      });
+      if (foldedRanges(view.state).size) initial.onUnmount(raw.current, editorViewport(view));
       initial.control.current = null;
       editor.current = null;
       view.destroy();
